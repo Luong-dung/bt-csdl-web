@@ -62,6 +62,8 @@ def test_admin_dashboard_metrics_shortcuts_roles_and_390px(
     stage1_id = setup["stage_1"]["stage_id"]
     team1_id = setup["team_1"]["team_id"]
     team2_id = setup["team_2"]["team_id"]
+    team1_name = setup["team_1"]["name"]
+    team2_name = setup["team_2"]["name"]
 
     _api_request(
         page,
@@ -142,12 +144,20 @@ def test_admin_dashboard_metrics_shortcuts_roles_and_390px(
     # 4. Pending match row displays both ONGOING and PENDING matches & opens tournament
     ongoing_mid = ongoing_match["match_id"]
     pending_mid = pending_match["match_id"]
-    expect(
-        dashboard.locator(f'[data-testid="admin-pending-match-row-{ongoing_mid}"]')
-    ).to_contain_text("ĐANG DIỄN RA")
-    expect(
-        dashboard.locator(f'[data-testid="admin-pending-match-row-{pending_mid}"]')
-    ).to_contain_text("CHỜ KẾT QUẢ")
+    ongoing_row = dashboard.locator(
+        f'[data-testid="admin-pending-match-row-{ongoing_mid}"]'
+    )
+    pending_row = dashboard.locator(
+        f'[data-testid="admin-pending-match-row-{pending_mid}"]'
+    )
+    expect(ongoing_row).to_contain_text("ĐANG DIỄN RA")
+    expect(ongoing_row).to_contain_text(team1_name)
+    expect(ongoing_row).to_contain_text(team2_name)
+    expect(ongoing_row).not_to_contain_text("TBD vs TBD")
+    expect(pending_row).to_contain_text("CHỜ KẾT QUẢ")
+    expect(pending_row).to_contain_text(team1_name)
+    expect(pending_row).to_contain_text(team2_name)
+    expect(pending_row).not_to_contain_text("TBD vs TBD")
 
     dashboard.locator(
         f'[data-testid="admin-pending-match-open-{ongoing_mid}"]'

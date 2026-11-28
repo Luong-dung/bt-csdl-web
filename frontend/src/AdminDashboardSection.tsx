@@ -8,22 +8,17 @@ export type AdminCapabilities = {
   can_create_organization: boolean;
 };
 
-export type AdminDashboardMatchTeam = {
-  team_id: number;
-  name: string;
-};
-
 export type AdminDashboardPendingMatch = {
   match_id: number;
   tournament_id: number;
   tournament_name: string;
-  stage_id: number;
+  tournament_status: string;
   stage_name: string;
   round_no: number;
   status: "PENDING" | "ONGOING";
+  team1_name: string | null;
+  team2_name: string | null;
   scheduled_at: string | null;
-  team1: AdminDashboardMatchTeam | null;
-  team2: AdminDashboardMatchTeam | null;
 };
 
 export type AdminDashboardData = {
@@ -569,8 +564,8 @@ export function AdminDashboardSection({
                       </div>
                       <div className="admin-pending-match-teams">
                         <span>
-                          <strong>{item.team1?.name ?? "TBD"}</strong> vs{" "}
-                          <strong>{item.team2?.name ?? "TBD"}</strong>
+                          <strong>{item.team1_name ?? "TBD"}</strong> vs{" "}
+                          <strong>{item.team2_name ?? "TBD"}</strong>
                         </span>
                         <span className="muted small-text">
                           Lịch: {formatAdminTimestamp(item.scheduled_at)}
