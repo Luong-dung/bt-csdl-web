@@ -51,12 +51,13 @@ flowchart LR
 <!-- Slide 4 -->
 ## 3. Thiết kế Cơ sở dữ liệu (21 Bảng Nghiệp vụ)
 
-- **Danh mục & Nhận dạng:** `publishers`, `games`, `areas`, `users`, `roles`, **`permissions`**, **`role_permissions`**, `role_assignments`.
-- **Đội tuyển & Giải đấu:** `organizations`, `teams`, `team_memberships`, `tournaments`, `tournament_registrations`, `roster_locks`, `tournament_rosters`, `tournament_roster_members`.
-- **Thi đấu & Kiểm toán:** `tournament_stages`, `matches`, `brackets`, `bracket_matches`, **`tournament_standings`**, `audit_logs`.
-- **Đảm bảo dữ liệu thật ở W48-04:** 100% **21/21 bảng nghiệp vụ** đều có dữ liệu vận hành thực (không còn bảng "rỗng"/chết); `schema_postgres.sql` được kiểm tra đồng bộ tự động với Alembic `head`.
+- **Nhận dạng, Quyền & Kiểm toán (6):** `roles`, `permissions`, `role_permissions`, `users`, `role_assignments`, `audit_logs`.
+- **Danh mục & Địa lý (4):** `publishers`, `games`, `countries`, `competition_areas`.
+- **Đội tuyển & Giải đấu (6):** `organizations`, `teams`, `team_memberships`, `tournaments`, `tournament_registrations`, `tournament_rosters`.
+- **Thi đấu, Nhánh đấu & Xếp hạng (5):** `stages`, `matches`, `tournament_brackets`, `bracket_matches`, `tournament_standings`.
+- **Đảm bảo dữ liệu thật ở W48-04:** 100% **21/21 bảng** khớp đúng `database/schema_postgres.sql` đều có dữ liệu sau `seed_demo.py --reset` (`countries` nạp 8 quốc gia qua `seed_reference_data`, `role_permissions` gán quyền từ DB, `tournament_standings` lưu hạng khi giải `COMPLETED`); `schema_postgres.sql` được kiểm tra đồng bộ tự động với Alembic `head`.
 
-> **Ghi chú trình bày (~40s):** Nêu rõ bước W48-04 đã gắn kết `permissions` qua `role_permissions` và `tournament_standings` khi giải chuyển `COMPLETED`, giúp toàn bộ 21 bảng đều sống động trên DB demo.
+> **Ghi chú trình bày (~40s):** Nêu rõ 21 bảng thật theo từng nhóm thực thể và cách W48-04 kích hoạt `permissions`/`role_permissions` cùng `tournament_standings` để không còn bảng trống.
 
 ---
 
@@ -124,16 +125,16 @@ flowchart LR
 <!-- Slide 9 -->
 ## 8. Lộ trình Demo Trực tiếp (Dữ liệu W48-01)
 
-| Cảnh | Tài khoản | Thao tác chính trên UI | Thời lượng tập dượt (UI tự động / thuyết minh) |
+| Cảnh | Tài khoản | Thao tác chính trên UI | Thời lượng tập dượt (script tạm / thuyết minh) |
 |---|---|---|---|
 | **1** | `demo_viewer` | Kiểm tra ẩn UI quản trị theo quyền | `1.24s` / `~45s` |
 | **2** | `demo_viewer` + `demo_free_player` | Tạo đội `W48 Live Squad`, thêm tuyển thủ | `0.85s` / `~1m` |
 | **3** | `demo_organizer` + `demo_manager_b` | Tạo giải, duyệt/từ chối đơn & khóa roster `W48 Demo League` | `5.63s` / `~2m` |
 | **4** | `demo_referee` + `demo_organizer` | Nhập kết quả Bán kết 2 & Chung kết `W48 Demo Open` → `COMPLETED` | `7.13s` / `~2m` |
 | **5** | `demo_organizer` | Đối chiếu bảng hạng `FINAL` ở `W48 Demo Cup` | `0.95s` / `~30s` |
-| **6** | `demo_admin` | Kiểm tra KPI Dashboard, Phân quyền & diff Audit Log | `1.00s` / `~1m 30s` |
+| **6** | `demo_admin` | Kiểm tra KPI Dashboard (`Đơn chờ duyệt: 0`, `Trận chờ kết quả: 0`), Phân quyền & diff Audit Log (hoặc mở `#admin-dashboard` trước Cảnh 3–4 để thấy nút `Mở giải →`) | `1.00s` / `~1m 30s` |
 
-- **Chuẩn bị 1 lệnh:** `seed_demo.py --database esports_tournament_demo --reset` (`6.39s` đo thực tế).
+- **Chuẩn bị 1 lệnh:** `seed_demo.py --database esports_tournament_demo --reset` (`6.39s` đo thực tế); tổng **~2m slide + ~7m 45s UI ≈ 10 phút**.
 
 > **Ghi chú trình bày (~20s):** Chuyển sang trình duyệt thực hiện demo theo bảng lộ trình này ([DEMO_SCRIPT.md](./DEMO_SCRIPT.md)).
 
