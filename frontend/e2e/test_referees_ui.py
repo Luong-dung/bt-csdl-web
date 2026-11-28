@@ -425,6 +425,9 @@ def test_referees_errors_401_403_404_409_422_retry_and_closed_tournament(
     open_tournament(page, str(tid), tname)
     section = page.locator('[data-testid="tournament-referees-section"]')
     expect(section).to_be_visible()
+    # Wait for initial referees fetch to finish before installing route interceptors
+    expect(section.locator('[data-testid="referees-empty"]')).to_be_visible()
+    expect(section.locator('[data-testid="referees-reload-btn"]')).to_be_enabled()
 
     # 1. List 500 error + Retry recovers cleanly
     list_url = f"**/api/v1/tournaments/{tid}/referees*"
@@ -497,6 +500,9 @@ def test_referees_errors_401_403_404_409_422_retry_and_closed_tournament(
     expect(section.locator(f'[data-testid="referee-row-{aid_1}"]')).to_be_visible()
 
     # 6. Real backend 409 on revoke (already revoked via API) -> UI treats as done and refreshes list
+    expect(section.locator('[data-testid="referees-refreshing-indicator"]')).to_have_count(0)
+    revoke_btn_1 = section.locator(f'[data-testid="referee-revoke-btn-{aid_1}"]')
+    expect(revoke_btn_1).to_be_enabled()
     _api_request(
         page,
         "DELETE",
@@ -508,7 +514,7 @@ def test_referees_errors_401_403_404_409_422_retry_and_closed_tournament(
         lambda r: urlparse(r.url).path.endswith(f"/tournaments/{tid}/referees/{aid_1}")
         and r.request.method == "DELETE"
     ) as rev409_resp:
-        section.locator(f'[data-testid="referee-revoke-btn-{aid_1}"]').click()
+        revoke_btn_1.click()
     assert rev409_resp.value.status == 409
     expect(section.locator('[data-testid="referees-notice-banner"]')).to_contain_text("đã được thu hồi trước đó")
     expect(section.locator('[data-testid="referees-empty"]')).to_be_visible()
@@ -543,6 +549,7 @@ def test_referees_errors_401_403_404_409_422_retry_and_closed_tournament(
         open_tournament(scoped_org_page, str(tid), tname)
         sc_sec = scoped_org_page.locator('[data-testid="tournament-referees-section"]')
         expect(sc_sec.locator('[data-testid="referee-grant-panel"]')).to_be_visible()
+        expect(sc_sec.locator('[data-testid="referee-grant-submit-btn"]')).to_be_enabled()
 
         # Admin revokes scoped organizer permission while UI form is open
         _api_request(
@@ -594,14 +601,18 @@ def test_referees_errors_401_403_404_409_422_retry_and_closed_tournament(
 
     # Active referee is still listed and revocable in CANCELLED tournament
     expect(section.locator(f'[data-testid="referee-row-{aid_2}"]')).to_be_visible()
+    expect(section.locator('[data-testid="referees-refreshing-indicator"]')).to_have_count(0)
+    revoke_btn_2 = section.locator(f'[data-testid="referee-revoke-btn-{aid_2}"]')
+    expect(revoke_btn_2).to_be_enabled()
     page.once("dialog", lambda dialog: dialog.accept())
     with page.expect_response(
         lambda r: urlparse(r.url).path.endswith(f"/tournaments/{tid}/referees/{aid_2}")
         and r.request.method == "DELETE"
     ) as closed_rev_resp:
-        section.locator(f'[data-testid="referee-revoke-btn-{aid_2}"]').click()
+        revoke_btn_2.click()
     assert closed_rev_resp.value.status == 200
     expect(section.locator('[data-testid="referees-empty"]')).to_be_visible()
+    expect(section.locator('[data-testid="referees-reload-btn"]')).to_be_enabled()
 
     # 8. 401 on referee reload triggers handleAuthExpired
     def fail_401(route):
