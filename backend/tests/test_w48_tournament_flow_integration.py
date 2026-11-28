@@ -13,7 +13,9 @@ from datetime import date, timedelta
 import pytest
 from sqlalchemy import select
 
-from modules.identity.models import AuditLog, Role, User
+from core.security import create_access_token
+from core.standings import STANDINGS_FINALIZED
+from modules.identity.models import AuditLog, User
 from modules.tournaments.models import TournamentStanding
 from test_catalog_api import session_factory
 from test_permissions import access
@@ -24,7 +26,6 @@ pytestmark = pytest.mark.postgres
 
 def _create_team_with_player(
     client,
-    headers,
     session_factory,
     roles,
     *,
@@ -33,7 +34,7 @@ def _create_team_with_player(
     team_name: str,
     tag: str,
     game_id: int = 1,
-) -> tuple[int, int]:
+) -> tuple[int, int, dict[str, str]]:
     """Create a TEAM_MANAGER + PLAYER in DB, then create team and add player via API."""
     with session_factory.begin() as db:
         mgr = User(
@@ -53,8 +54,6 @@ def _create_team_with_player(
         mgr_id = mgr.user_id
         plr_id = plr.user_id
 
-    from core.security import create_access_token
-
     mgr_headers = {"Authorization": "Bearer " + create_access_token({"sub": str(mgr_id)})}
     team_res = client.post(
         "/api/v1/teams",
@@ -70,7 +69,7 @@ def _create_team_with_player(
         json={"username": player_name, "role_in_team": "PLAYER"},
     )
     assert mem_res.status_code == 201, mem_res.text
-    return team_id, plr_id
+    return team_id, plr_id, mgr_headers
 
 
 def test_full_tournament_lifecycle_api_end_to_end(access, session_factory):
@@ -93,12 +92,9 @@ def test_full_tournament_lifecycle_api_end_to_end(access, session_factory):
     team_players: dict[int, int] = {}
     mgr_headers_by_team: dict[int, dict[str, str]] = {}
 
-    from core.security import create_access_token
-
     for mgr_name, plr_name, tname, tag in team_specs:
-        tid_team, pid = _create_team_with_player(
+        tid_team, pid, mgr_headers = _create_team_with_player(
             client,
-            headers,
             session_factory,
             roles,
             manager_name=mgr_name,
@@ -108,11 +104,7 @@ def test_full_tournament_lifecycle_api_end_to_end(access, session_factory):
         )
         team_ids.append(tid_team)
         team_players[tid_team] = pid
-        with session_factory.begin() as db:
-            uid = db.scalar(select(User.user_id).where(User.username == mgr_name))
-        mgr_headers_by_team[tid_team] = {
-            "Authorization": "Bearer " + create_access_token({"sub": str(uid)})
-        }
+        mgr_headers_by_team[tid_team] = mgr_headers
 
     # 2. Organizer creates a SINGLE_ELIM tournament
     create_t = client.post(
@@ -282,6 +274,7 @@ def test_full_tournament_lifecycle_api_end_to_end(access, session_factory):
             select(TournamentStanding).where(TournamentStanding.tournament_id == tid)
         ).all()
         assert len(persisted) == 4
+        assert {row.team_id: row.final_rank for row in persisted} == ranks
         audit_actions = set(
             db.scalars(
                 select(AuditLog.action).where(AuditLog.tournament_id == tid)
@@ -295,4 +288,6 @@ def test_full_tournament_lifecycle_api_end_to_end(access, session_factory):
             "ROLE_ASSIGNMENT_GRANTED",
             "MATCH_STARTED",
             "MATCH_RESULT_SUBMITTED",
+            "TOURNAMENT_STATUS_CHANGED",
+            STANDINGS_FINALIZED,
         }.issubset(audit_actions)
