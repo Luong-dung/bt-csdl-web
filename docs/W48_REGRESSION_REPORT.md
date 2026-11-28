@@ -1,7 +1,7 @@
 # Báo cáo Regression & Hoàn thiện CI (W48-08)
 
 - **Ngày lập:** `2026-11-28`; **người thực hiện:** Đồng Đức Dương (`DUC`); **reviewer:** Nguyễn Tùng Dương (`DUONG`).
-- **Nhánh:** `feature/W48-08-ci-ruff-regression` (nền `main` `e4c16f3`).
+- **Nhánh:** `feature/W48-08-ci-ruff-regression` (đã đồng bộ `main` `d2251e5` sau khi merge PR #126 W48-07).
 - **Mục tiêu (W09-02, W10-01):** Mở rộng kiểm tra Ruff backend + E2E Python, tách/bổ sung `ruff` vào `requirements-dev.txt`, rà soát các trường hợp nhạy cảm khi bật lint, tổng hợp kết quả hồi quy đa môi trường (SQLite, PostgreSQL, Frontend Build, Browser E2E desktop/390px) và đề xuất khóa nhánh `main` bằng Required Status Checks.
 
 ---
@@ -32,7 +32,7 @@ Khi quét `E`, `F` trên toàn repo, tổng cộng có **1.087 cảnh báo** ban
 | Hạng mục kiểm tra | Nguồn đo | Kết quả quan sát được | Công dụng chính của nhóm kiểm tra |
 |---|---|---|---|
 | **Backend Lint (Ruff `E, F, W` trừ `E501`)** | Chạy trực tiếp local (`28/11`) | `backend/`: **All checks passed (0 lỗi)**<br>`frontend/e2e/`: **All checks passed (0 lỗi)** | Bắt sớm biến chưa khai báo (`F821`), biến thừa (`F841`), import thừa ở code chính (`F401`), lỗi cú pháp & khoảng trắng |
-| **Backend SQLite Full Suite** | Chạy trực tiếp local (`.\.venv\Scripts\python.exe -m pytest -q`) | **981 passed, 104 skipped** (1 warning, `269.16s` — exit `0`) | Kiểm chứng toàn bộ logic API, RBAC theo bảng `role_permissions`, validate dữ liệu đầu vào, khóa/mở roster, bracket, standings, audit log, seed demo & concurrency trên `StaticPool` |
+| **Backend SQLite Full Suite** | Chạy trực tiếp local (`.\.venv\Scripts\python.exe -m pytest -q`) | **981 passed, 104 skipped** (`269.16s` trước merge `d2251e5`) + `test_w48_tournament_flow_integration.py` **1 passed** sau merge | Kiểm chứng toàn bộ logic API, RBAC theo bảng `role_permissions`, validate dữ liệu đầu vào, khóa/mở roster, bracket, standings, audit log, seed demo & concurrency trên `StaticPool` |
 | **Frontend Build & Typecheck** | Chạy trực tiếp local (`npm --prefix frontend run build`) | **`tsc -b && vite build` PASS** (`2.23s`, 30 modules, 0 lỗi TS/CSS) | Đảm bảo type-safety toàn bộ React/TS (`App.tsx`, `AuditLogSection.tsx`, `AdminDashboardSection.tsx`) và bundle CSS/JS không lỗi biên dịch |
 | **Backend PostgreSQL (`--postgres -m postgres`)** | Kế thừa CI gần nhất trên `main` (`6d87982`, run [46148221213](https://github.com/Luong-dung/bt-csdl-web/actions/runs/46148221213)) + chạy trên CI của PR này | Local chưa dựng DB `esports_tournament`; trên CI `main` gần nhất đạt **3/3 jobs** (gồm PostgreSQL DDL, `test_schema_sql_sync.py`, row-lock `FOR UPDATE`, `alembic upgrade/downgrade`) | Kiểm chứng hành vi thật trên PostgreSQL 17: transaction/savepoint isolation, row locking đồng thời, đồng bộ `schema_postgres.sql`, không bị ẩn do khác biệt SQLite |
 | **Browser E2E (Playwright, Desktop & `390px` Mobile)** | Kế thừa CI gần nhất trên `main` ([46148221213](https://github.com/Luong-dung/bt-csdl-web/actions/runs/46148221213)) + PR #126 W48-07 (`fd440d0`) | Trên CI `main` đạt (gồm `scrollWidth <= window.innerWidth` ở `390x844`, `401`/`403`/`409`/`500`+retry, anti-stale). Riêng ca E2E trọng tài trên PR #126 (`fd440d0`) đã chạy lặp **10/10 passed (`173.15s`)** trên PostgreSQL + Uvicorn + Vite local và đạt Ruff mới (`E,F,W`) | Đảm bảo toàn bộ luồng giao diện người dùng (Đăng nhập → Đội/Roster → Giải đấu → Trận đấu → Bracket/Standings → Trọng tài → Audit Log → Admin Dashboard) chạy ổn trên trình duyệt thật ở cả màn hình desktop và `390px` |
