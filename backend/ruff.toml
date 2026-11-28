@@ -1,4 +1,13 @@
 target-version = "py312"
 
 [lint]
-select = ["E9", "F821", "F822"]
+# W48-08: Expand from minimal E9/F821/F822 to Pyflakes (F) and pycodestyle (E, W).
+# E501 is ignored to keep long SQL definitions and Vietnamese messages readable.
+select = ["E", "F", "W"]
+ignore = ["E501"]
+
+[lint.per-file-ignores]
+# Alembic inserts backend/ on sys.path before model wildcard discovery on Base.metadata.
+"alembic/env.py" = ["E402", "F403"]
+# Pytest modules import shared fixtures directly from sibling test modules (triggers F401/F811).
+"tests/*.py" = ["F401", "F811"]

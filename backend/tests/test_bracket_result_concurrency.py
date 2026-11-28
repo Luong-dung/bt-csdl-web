@@ -65,7 +65,7 @@ def test_two_semifinal_results_keep_both_final_slots(access, session_factory, br
         assert [first.result(timeout=10), second.result(timeout=10)] == [200, 200]
     assert state(session_factory, ids['final']) == ('PENDING', ids['alpha'], ids['delta'], None)
     logs = match_logs(session_factory)
-    assert len(logs) == 2 and {l.details['advancement']['slot'] for l in logs} == {1, 2}
+    assert len(logs) == 2 and {log_item.details['advancement']['slot'] for log_item in logs} == {1, 2}
 
 
 @pytest.mark.parametrize('same', [False, True])
@@ -97,7 +97,7 @@ def test_final_result_races_with_tournament_completion(access, session_factory, 
         assert db.get(Tournament, ids['tid']).status == ('COMPLETED' if code == 200 else 'ONGOING')
         closes = list(db.scalars(select(AuditLog).where(AuditLog.action == 'TOURNAMENT_STATUS_CHANGED')))
         assert len(closes) == (1 if code == 200 else 0)
-    assert len([l for l in match_logs(session_factory) if l.action == 'MATCH_RESULT_SUBMITTED']) == 3
+    assert len([log_item for log_item in match_logs(session_factory) if log_item.action == 'MATCH_RESULT_SUBMITTED']) == 3
 
 
 def test_cancel_tournament_races_with_semifinal_result(access, session_factory, bracket_results):

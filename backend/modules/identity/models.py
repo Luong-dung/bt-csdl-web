@@ -13,16 +13,16 @@ role_permissions = Table(
 
 class Role(Base):
     __tablename__ = "roles"
-    
+
     role_id = Column(Integer, primary_key=True, index=True)
     role_name = Column(String(50), nullable=False, unique=True)
-    
+
     users = relationship("User", back_populates="role")
     permissions = relationship("Permission", secondary=role_permissions, viewonly=True)
 
 class User(Base):
     __tablename__ = "users"
-    
+
     user_id = Column(Integer, primary_key=True, index=True)
     role_id = Column(Integer, ForeignKey("roles.role_id", ondelete="RESTRICT"), nullable=False)
     username = Column(String(50), nullable=False, unique=True)
@@ -31,7 +31,7 @@ class User(Base):
     email = Column(String(100), nullable=False, unique=True)
     avatar_url = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
-    
+
     role = relationship("Role", back_populates="users")
     # Only active (not revoked) assignments grant anything; every checker reads this collection.
     assignments = relationship("RoleAssignment", viewonly=True,
@@ -40,14 +40,14 @@ class User(Base):
 
 class Permission(Base):
     __tablename__ = "permissions"
-    
+
     permission_id = Column(Integer, primary_key=True, index=True)
     permission_name = Column(String(100), nullable=False, unique=True)
     description = Column(String(255), nullable=True)
 
 class RoleAssignment(Base):
     __tablename__ = "role_assignments"
-    
+
     assignment_id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
     role_id = Column(Integer, ForeignKey("roles.role_id", ondelete="CASCADE"), nullable=False)
@@ -71,7 +71,7 @@ class RoleAssignment(Base):
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"
-    
+
     log_id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
     action = Column(String(100), nullable=False)

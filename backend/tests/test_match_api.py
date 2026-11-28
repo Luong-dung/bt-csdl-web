@@ -91,7 +91,8 @@ def test_list_page_does_not_query_per_match(access, session_factory, match_case)
                          team1_id=teams['Alpha'], team2_id=teams['Beta']) for _ in range(40))
     statements = []
     engine = session_factory.kw['bind']
-    listener = lambda conn, cur, statement, *rest: statements.append(statement)
+    def listener(conn, cur, statement, *rest):
+        return statements.append(statement)
     event.listen(engine, 'before_cursor_execute', listener)
     try:
         assert len(client.get(base(match_case['tid'])).json()) == 41

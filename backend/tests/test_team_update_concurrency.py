@@ -66,8 +66,9 @@ def while_team_locked(factory, team_id, request, change):
 def test_registration_waits_for_game_change_and_rejects(access, session_factory, tournament):
     _, headers, _, teams, _ = access
     game = other_game(session_factory)
-    request = lambda: call(session_factory, headers, 'POST', f'/api/v1/tournaments/{tournament}/registrations',
-                           {'team_id': teams['Alpha']})
+    def request():
+        return call(session_factory, headers, 'POST', f'/api/v1/tournaments/{tournament}/registrations',
+                    {'team_id': teams['Alpha']})
     def change_game(db, team):
         team.game_id = game
     assert while_team_locked(session_factory, teams['Alpha'], request, change_game) == 422
@@ -78,7 +79,8 @@ def test_registration_waits_for_game_change_and_rejects(access, session_factory,
 def test_team_update_waits_for_registration_and_rejects(access, session_factory, tournament):
     _, headers, _, teams, _ = access
     game = other_game(session_factory)
-    request = lambda: call(session_factory, headers, 'PATCH', f'/api/v1/teams/{teams["Alpha"]}', {'game_id': game})
+    def request():
+        return call(session_factory, headers, 'PATCH', f'/api/v1/teams/{teams["Alpha"]}', {'game_id': game})
     def register(db, team):
         db.add(TournamentRegistration(tournament_id=tournament, team_id=team.team_id, status='PENDING',
                                       submitted_at=datetime.now(timezone.utc)))

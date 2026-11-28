@@ -171,8 +171,11 @@ def test_sixty_four_teams_are_all_visible(access, session_factory, bracket_case)
 
 def test_broken_rows_are_skipped_not_guessed():
     bracket = SimpleNamespace(bracket_id=1, round_count=2, team_order=[1, 2, 3, 4])
-    row = lambda r, a, b, w: SimpleNamespace(tournament_status='ONGOING', round_index=r, status='COMPLETED',
-                                             team1_id=a, team2_id=b, winner_id=w)
+
+    def row(r, a, b, w):
+        return SimpleNamespace(tournament_status='ONGOING', round_index=r, status='COMPLETED',
+                               team1_id=a, team2_id=b, winner_id=w)
+
     status, stats = derive_standings(bracket, [row(1, 1, 2, 1), row(1, 3, 4, 9), row(1, 3, 99, 3)])
     assert status == 'PROVISIONAL'
     assert {t: (s['rank'], s['matches_played']) for t, s in stats.items()} ==         {1: (None, 1), 2: (3, 1), 3: (None, 0), 4: (None, 0)}

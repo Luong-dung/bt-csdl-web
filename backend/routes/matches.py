@@ -21,7 +21,7 @@ from core.brackets import ensure_manual_stage, managed_match
 from core.matches import (
     as_utc, can_cancel_match, can_manage_matches, can_start_match, can_submit_result, ensure_match_teams,
     ensure_match_writable_tournament, ensure_stage_in_tournament, get_match_or_404, lock_match_context,
-    match_cancellable, match_editable, match_result_open, match_startable, match_state, matches_writable, to_utc,
+    match_cancellable, match_editable, match_result_open, match_startable, match_state, to_utc,
 )
 from core.tournaments import get_managed_tournament, get_tournament_or_404
 from core.validation import INT_MAX, ResourceId

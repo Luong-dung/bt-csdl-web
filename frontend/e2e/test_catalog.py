@@ -55,7 +55,9 @@ def test_admin_can_manage_catalog_and_viewer_cannot(page: Page, demo_password: s
         has_text=slug
     )
     dialog_values = iter((updated_game, updated_slug, publisher_id))
-    dialog_handler = lambda dialog: dialog.accept(next(dialog_values))
+
+    def dialog_handler(dialog):
+        return dialog.accept(next(dialog_values))
     page.on("dialog", dialog_handler)
     try:
         game_item.get_by_role("button", name="Sửa").click()
@@ -74,7 +76,9 @@ def test_admin_can_manage_catalog_and_viewer_cannot(page: Page, demo_password: s
         has_text=area_code
     )
     area_dialog_values = iter((updated_area, updated_area_code, parent_id))
-    area_dialog_handler = lambda dialog: dialog.accept(next(area_dialog_values))
+
+    def area_dialog_handler(dialog):
+        return dialog.accept(next(area_dialog_values))
     page.on("dialog", area_dialog_handler)
     try:
         area_item.get_by_role("button", name="Sửa").click()

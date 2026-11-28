@@ -46,9 +46,7 @@ def test_bracket_full_lifecycle_referee_matrix_and_reload(
     tid = ctx["tournament_id"]
     tname = ctx["tournament_name"]
     token = ctx["organizer_token"]
-    stage_id = ctx["stages"][0]["stage_id"]
     teams = ctx["teams"]
-    team_ids = [t["team_id"] for t in teams]
 
     # Setup another tournament for foreign referee
     other_ctx = _setup_bracket_tournament(
