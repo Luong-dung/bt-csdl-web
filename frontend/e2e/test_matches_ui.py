@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from playwright.sync_api import Browser, Page, expect
 
 from database_support import assign_tournament_referee, seed_match_pagination
-from helpers import login, register_user, unique_username, wait_for_held_request
+from helpers import login, unique_username, wait_for_held_request
 from test_tournaments import open_tournament
 
 

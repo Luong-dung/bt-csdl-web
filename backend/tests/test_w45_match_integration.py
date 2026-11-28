@@ -34,9 +34,9 @@ def match_audit_logs(factory, tid=None, match_id=None):
         query = select(AuditLog).where(AuditLog.resource == 'match').order_by(AuditLog.log_id)
         logs = list(db.scalars(query))
         if tid is not None:
-            logs = [l for l in logs if l.details.get('tournament_id') == tid]
+            logs = [log_item for log_item in logs if log_item.details.get('tournament_id') == tid]
         if match_id is not None:
-            logs = [l for l in logs if l.details.get('match_id') == match_id]
+            logs = [log_item for log_item in logs if log_item.details.get('match_id') == match_id]
         return logs
 
 
@@ -278,7 +278,7 @@ def test_full_match_lifecycle_audit_chain_and_idempotency(access, session_factor
 
     # Step 5: Verify Audit Log Chain
     logs = match_audit_logs(session_factory, tid=tid, match_id=mid)
-    actions = [l.action for l in logs]
+    actions = [log_item.action for log_item in logs]
     assert actions == [
         'MATCH_CREATED',
         'MATCH_UPDATED',

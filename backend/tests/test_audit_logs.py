@@ -75,10 +75,10 @@ def test_catalog_create_update_delete_are_audited(access, session_factory):
     assert client.patch(f'/api/v1/catalog/publishers/{pid}', headers=auth, json={'name': 'Audit Pub 2'}).status_code == 200
     assert client.delete(f'/api/v1/catalog/publishers/{pid}', headers=auth).status_code == 204
     logs = client.get(ADMIN + f'?resource=publisher&resource_id={pid}', headers=auth).json()
-    assert [l['action'] for l in logs] == ['CATALOG_PUBLISHER_DELETED', 'CATALOG_PUBLISHER_UPDATED',
+    assert [log_item['action'] for log_item in logs] == ['CATALOG_PUBLISHER_DELETED', 'CATALOG_PUBLISHER_UPDATED',
                                            'CATALOG_PUBLISHER_CREATED']
-    assert {l['actor']['user_id'] for l in logs} == {users['admin']}
-    deleted, updated, created_log = (l['details'] for l in logs)
+    assert {log_item['actor']['user_id'] for log_item in logs} == {users['admin']}
+    deleted, updated, created_log = (log_item['details'] for log_item in logs)
     assert created_log['before'] is None and created_log['after']['name'] == 'Audit Pub'
     assert updated['before']['name'] == 'Audit Pub' and updated['after']['name'] == 'Audit Pub 2'
     assert deleted['before']['name'] == 'Audit Pub 2' and deleted['after'] is None
@@ -120,11 +120,11 @@ def test_manager_sees_only_own_tournament_newest_first(access, session_factory, 
     body = response.json()
     # The fixture created the tournament through the API, so its creation is logged too.
     assert response.headers['x-total-count'] == str(len(body)) == '3'
-    assert [l['action'] for l in body] == ['MATCH_STARTED', 'ROLE_ASSIGNMENT_GRANTED', 'TOURNAMENT_CREATED']
-    assert all(l['tournament_id'] == match_case['tid'] for l in body)
+    assert [log_item['action'] for log_item in body] == ['MATCH_STARTED', 'ROLE_ASSIGNMENT_GRANTED', 'TOURNAMENT_CREATED']
+    assert all(log_item['tournament_id'] == match_case['tid'] for log_item in body)
     assert body[0]['actor'] == {'user_id': users['organizer'], 'username': 'organizer'}
     other = client.get(tlogs(match_case['other']), headers=headers('organizer')).json()
-    assert [l['resource'] for l in other] == ['tournament_stage', 'tournament']
+    assert [log_item['resource'] for log_item in other] == ['tournament_stage', 'tournament']
 
 
 @pytest.mark.parametrize('who,code', [(None, 401), ('viewer', 403), ('referee', 403), ('manager', 403)])
@@ -159,7 +159,7 @@ def test_filters(access, session_factory, match_case):
     def actions(query):
         response = client.get(ADMIN + query, headers=auth)
         assert response.status_code == 200, response.text
-        return [l['resource'] for l in response.json()]
+        return [log_item['resource'] for log_item in response.json()]
     assert actions(f"?tournament_id={match_case['tid']}&resource=match") == ['match']
     assert actions('?action=ROLE_ASSIGNMENT_GRANTED') == ['role_assignment']
     assert actions(f"?actor_id={users['admin']}") == []
@@ -182,7 +182,7 @@ def test_pagination_is_stable_and_total_exact(access, session_factory):
     auth = headers('admin')
     pages = [client.get(ADMIN + f'?resource=publisher&offset={o}&limit=3', headers=auth) for o in (0, 3, 6)]
     assert {p.headers['x-total-count'] for p in pages} == {'7'}
-    ids = [l['log_id'] for p in pages for l in p.json()]
+    ids = [log_item['log_id'] for p in pages for log_item in p.json()]
     assert len(ids) == len(set(ids)) == 7 and ids == sorted(ids, reverse=True)
 
 

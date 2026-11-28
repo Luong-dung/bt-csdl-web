@@ -36,7 +36,8 @@ def deleted(factory):
 
 def test_delete_waits_and_sees_stage_added_meanwhile(access, session_factory, tournament):
     _, headers, *_ = access
-    request = lambda: call(session_factory, headers, 'DELETE', f'/api/v1/tournaments/{tournament}', 'organizer')
+    def request():
+        return call(session_factory, headers, 'DELETE', f'/api/v1/tournaments/{tournament}', 'organizer')
     def add_stage(db, locked):
         db.add(Stage(tournament_id=locked.tournament_id, name='Groups', sequence_order=1))
     assert wait_for_parent_lock(session_factory, tournament, request, add_stage) == 409
@@ -48,7 +49,8 @@ def test_delete_waits_and_sees_stage_added_meanwhile(access, session_factory, to
 
 def test_delete_waits_and_rechecks_rights(access, session_factory, tournament):
     _, headers, users, *_ = access
-    request = lambda: call(session_factory, headers, 'DELETE', f'/api/v1/tournaments/{tournament}', 'organizer')
+    def request():
+        return call(session_factory, headers, 'DELETE', f'/api/v1/tournaments/{tournament}', 'organizer')
     def hand_over(db, locked):
         locked.created_by = users['admin']
     assert wait_for_parent_lock(session_factory, tournament, request, hand_over) == 403

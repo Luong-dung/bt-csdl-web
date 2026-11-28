@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 
 from modules.tournaments.models import Tournament, TournamentRegistration
 from core.tournament_policy import registration_resolution_open, registrations_open
-from core.tournaments import lock_tournament as lock_registration_tournament
+# Re-exported for registration concurrency tests (`tests/test_*_registration_concurrency.py`).
+from core.tournaments import lock_tournament as lock_registration_tournament  # noqa: F401
 
 
 def registration_timestamp(db: Session):

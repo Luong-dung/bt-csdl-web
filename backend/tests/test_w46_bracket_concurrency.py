@@ -161,7 +161,7 @@ def test_two_concurrent_semifinals_fill_both_final_slots(access, session_factory
 
         logs = list(db.scalars(select(AuditLog).where(AuditLog.resource == 'match', AuditLog.action == 'MATCH_RESULT_SUBMITTED')))
         assert len(logs) == 2
-        slots = {l.details['advancement']['slot'] for l in logs}
+        slots = {log_item.details['advancement']['slot'] for log_item in logs}
         assert slots == {1, 2}
 
     # Verify integration with W46-04 derived standings:

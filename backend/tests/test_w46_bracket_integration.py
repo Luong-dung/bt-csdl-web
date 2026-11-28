@@ -180,7 +180,7 @@ def test_full_bracket_lifecycle_advancement_and_standings(access, session_factor
     # Step 10: Verify intact Audit Log chain
     with session_factory() as db:
         logs = list(db.scalars(select(AuditLog).where(AuditLog.resource.in_(['bracket', 'match'])).order_by(AuditLog.log_id)))
-        actions = [l.action for l in logs]
+        actions = [log_item.action for log_item in logs]
         assert actions == [
             'BRACKET_CREATED',
             'MATCH_STARTED',
@@ -191,19 +191,19 @@ def test_full_bracket_lifecycle_advancement_and_standings(access, session_factor
             'MATCH_RESULT_SUBMITTED',
         ]
         # First result advanced to slot 1
-        res1_log = [l for l in logs if l.action == 'MATCH_RESULT_SUBMITTED' and l.details['match_id'] == semi1_id][0]
+        res1_log = [log_item for log_item in logs if log_item.action == 'MATCH_RESULT_SUBMITTED' and log_item.details['match_id'] == semi1_id][0]
         assert res1_log.details['bracket_id'] == bracket_id
         assert res1_log.details['advancement']['slot'] == 1
         assert res1_log.details['advancement']['match_id'] == final_id
 
         # Second result advanced to slot 2
-        res2_log = [l for l in logs if l.action == 'MATCH_RESULT_SUBMITTED' and l.details['match_id'] == semi2_id][0]
+        res2_log = [log_item for log_item in logs if log_item.action == 'MATCH_RESULT_SUBMITTED' and log_item.details['match_id'] == semi2_id][0]
         assert res2_log.details['bracket_id'] == bracket_id
         assert res2_log.details['advancement']['slot'] == 2
         assert res2_log.details['advancement']['match_id'] == final_id
 
         # Final result has advancement=None
-        res_final_log = [l for l in logs if l.action == 'MATCH_RESULT_SUBMITTED' and l.details['match_id'] == final_id][0]
+        res_final_log = [log_item for log_item in logs if log_item.action == 'MATCH_RESULT_SUBMITTED' and log_item.details['match_id'] == final_id][0]
         assert res_final_log.details['bracket_id'] == bracket_id
         assert res_final_log.details['advancement'] is None
 

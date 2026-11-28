@@ -49,10 +49,14 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: backend/requirements.txt
-      - run: python -m pip install -r requirements.txt
-      - name: Lint backend
-        run: python -m ruff check .
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Lint backend and E2E Python
+        run: |
+          python -m ruff check .
+          python -m ruff check ../frontend/e2e --config ruff.toml
       - run: alembic upgrade head
       - run: python seed.py
       - run: python seed.py
