@@ -46,8 +46,9 @@ class OpenAICompatibleClient:
         self.model = model
         self.max_tokens = max_tokens
         self.sleep = sleep
-        self.http = httpx.Client(timeout=timeout, transport=transport,
-                                 headers={"Authorization": f"Bearer {api_key}"})
+        # Local servers (Ollama, LM Studio) take no key: send no Authorization header then.
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        self.http = httpx.Client(timeout=timeout, transport=transport, headers=headers)
 
     def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
         payload: dict[str, Any] = {"model": self.model, "messages": messages, "max_tokens": self.max_tokens}

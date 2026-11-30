@@ -25,7 +25,8 @@
 - **Tool use, không RAG:** bot trả lời bằng cách gọi các tool bọc lại **service/API đọc công khai đã có** (danh sách giải, chi tiết giải, bracket, bảng kết quả, lịch trận, đội). Không sinh SQL, không truy cập DB trực tiếp.
 - **Chỉ đọc:** không có tool ghi. Bot không tạo giải, duyệt đội, nhập kết quả hay cấp quyền, kể cả khi người dùng có quyền đó.
 - **Quyền:** dữ liệu trả về giống hệt người dùng ẩn danh xem được qua API công khai; không trả email, roster nháp, assignment, audit.
-- **Khóa API:** `GROQ_API_KEY` (miễn phí, tạo tại console.groq.com) chỉ ở biến môi trường backend, không commit, không đưa xuống frontend. Thiếu khóa thì endpoint trả 503 và UI ẩn khung chat; phần còn lại của hệ thống chạy bình thường.
+- **Đổi nhà cung cấp/bot local:** danh sách nhà cung cấp trong `backend/modules/chatbot/providers.py` (`CHAT_PROVIDER`: `groq` mặc định, `openrouter`, `ollama`, `lmstudio`, `openai_compatible`); thêm dịch vụ khác bằng một dòng cấu hình, dịch vụ không tương thích OpenAI thì thêm lớp client riêng ([contract](../W49_CHATBOT.md)).
+- **Khóa API:** `CHAT_API_KEY` (hoặc `GROQ_API_KEY`; khóa Groq miễn phí, tạo tại console.groq.com) chỉ ở biến môi trường backend, không commit, không đưa xuống frontend. Thiếu khóa thì endpoint trả 503 và UI ẩn khung chat; phần còn lại của hệ thống chạy bình thường.
 - **Giới hạn:** rate limit theo IP/phiên, giới hạn độ dài câu hỏi và số vòng gọi tool mỗi câu, giới hạn `max_tokens`. Gói Free của Groq giới hạn theo phút/ngày (bảng base limits đọc ngày 30/11 cho `gpt-oss-120b`/`gpt-oss-20b`/`qwen3.8-27b`: 30 request/phút, 1.000 request/ngày, 8K token/phút, 200K token/ngày; số chính xác xem trang limits của tài khoản), nên tool trả dữ liệu gọn và UI báo "thử lại" khi gặp 429.
 - **UI:** khung chat nổi trên frontend React, hiển thị loading/lỗi/thử lại; câu trả lời có link tới trang giải/bracket liên quan.
 

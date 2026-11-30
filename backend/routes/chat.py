@@ -8,8 +8,9 @@ from sqlalchemy.orm import Session
 
 from config.database import get_db
 from config.settings import get_settings
-from modules.chatbot.client import ChatClient, ChatUnavailable, OpenAICompatibleClient
+from modules.chatbot.client import ChatClient, ChatUnavailable
 from modules.chatbot.models import ChatMessage
+from modules.chatbot.providers import build_client
 from modules.chatbot.rate_limit import RateLimiter
 from modules.chatbot.service import run_chat
 
@@ -46,11 +47,7 @@ class ChatStatus(BaseModel):
 
 
 def get_chat_client() -> ChatClient | None:
-    settings = get_settings()
-    if not settings.GROQ_API_KEY:
-        return None
-    return OpenAICompatibleClient(settings.CHAT_BASE_URL, settings.GROQ_API_KEY, settings.CHAT_MODEL,
-                                  settings.CHAT_MAX_TOKENS, settings.CHAT_TIMEOUT_SECONDS)
+    return build_client(get_settings())
 
 
 def get_rate_limiter() -> RateLimiter:
