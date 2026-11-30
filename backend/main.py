@@ -18,6 +18,7 @@ from routes.stages import router as stage_router
 from routes.brackets import router as bracket_router
 from routes.match_results import router as match_result_router
 from routes.matches import router as match_router
+from routes.chat import router as chat_router
 
 def create_app() -> FastAPI:
     settings = get_settings()
@@ -55,6 +56,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_dashboard_router)
     app.include_router(admin_role_router)
     app.include_router(audit_log_router)
+    app.include_router(chat_router)
 
     @app.get("/")
     def check_server():

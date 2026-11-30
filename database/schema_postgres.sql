@@ -243,6 +243,24 @@ CREATE TABLE bracket_matches (
     CONSTRAINT ck_bracket_match_destination CHECK ((round_index = round_count AND next_round IS NULL AND next_position IS NULL AND next_slot IS NULL) OR (round_index < round_count AND next_round IS NOT NULL AND next_position IS NOT NULL AND next_slot IS NOT NULL AND next_round = round_index+1 AND next_position = (position+1)/2 AND next_slot = 1+((position-1)%2)))
 );
 
+-- W49-01: history of the read-only chatbot (ADR-002); no user id, IP or token is stored.
+CREATE TABLE chat_messages (
+    message_id SERIAL PRIMARY KEY,
+    session_id VARCHAR(64) NOT NULL,
+    question TEXT NOT NULL,
+    answer TEXT,
+    status VARCHAR(20) NOT NULL,
+    tools_used JSON NOT NULL,
+    model VARCHAR(100) NOT NULL,
+    latency_ms INTEGER NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT ck_chat_messages_status CHECK (status IN ('ANSWERED', 'FAILED')),
+    CONSTRAINT ck_chat_messages_latency CHECK (latency_ms >= 0),
+    CONSTRAINT ck_chat_messages_answer CHECK (status = 'FAILED' OR answer IS NOT NULL)
+);
+CREATE INDEX ix_chat_messages_session_message ON chat_messages (session_id, message_id);
+CREATE INDEX ix_chat_messages_created_at ON chat_messages (created_at);
+
 -- Redundant single-column indexes on primary keys, created by the initial migration (model index=True).
 -- Mirrored here so the file matches `alembic upgrade head`; candidate for a cleanup migration.
 CREATE INDEX ix_roles_role_id ON roles (role_id);

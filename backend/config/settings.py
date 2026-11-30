@@ -18,6 +18,18 @@ class Settings(BaseSettings):
     DB_NAME: str = "esports_tournament"
     DB_USER: str = "postgres"
     DB_PASSWORD: str = ""
+    # W49-01 chatbot (ADR-002): provider from modules.chatbot.providers, Groq free tier by default.
+    # A provider that needs a key and has none turns the chatbot off (503); the rest is unaffected.
+    CHAT_PROVIDER: str = "groq"
+    CHAT_API_KEY: str = ""
+    GROQ_API_KEY: str = ""  # accepted for the groq provider when CHAT_API_KEY is empty
+    CHAT_BASE_URL: str = ""  # empty = the provider's default URL
+    CHAT_MODEL: str = ""  # empty = the provider's default model
+    CHAT_MAX_TOKENS: int = 800
+    CHAT_MAX_TOOL_ROUNDS: int = 4
+    CHAT_MAX_TOOL_RESULT_CHARS: int = 4000
+    CHAT_RATE_LIMIT_PER_MINUTE: int = 10
+    CHAT_TIMEOUT_SECONDS: float = 30.0
 
     @property
     def DATABASE_URL(self) -> str:

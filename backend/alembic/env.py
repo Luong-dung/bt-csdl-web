@@ -25,6 +25,7 @@ from modules.identity.models import *
 from modules.catalog.models import *
 from modules.teams.models import *
 from modules.tournaments.models import *
+from modules.chatbot.models import *
 
 settings = get_settings()
 # ConfigParser treats "%" as interpolation; the percent-encoded password needs "%%".
