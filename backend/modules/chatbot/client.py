@@ -11,6 +11,7 @@ from typing import Any, Callable, Protocol
 import httpx
 
 MAX_WAIT_SECONDS = 3.0
+INVALID_RESPONSE = "Dịch vụ AI trả về dữ liệu không hợp lệ."
 DAILY_LIMIT = re.compile(r"per day|\(TPD\)|\(RPD\)", re.IGNORECASE)
 
 
@@ -79,7 +80,12 @@ class OpenAICompatibleClient:
             if status >= 400:
                 raise ChatUnavailable(f"Dịch vụ AI từ chối yêu cầu (HTTP {status}).")
             try:
-                return response.json()["choices"][0]["message"]
+                message = response.json()["choices"][0]["message"]
             except (ValueError, KeyError, IndexError, TypeError) as error:
-                raise ChatUnavailable("Dịch vụ AI trả về dữ liệu không hợp lệ.") from error
+                raise ChatUnavailable(INVALID_RESPONSE) from error
+            # A null or odd message would otherwise crash the tool loop (500) instead of a clean 503.
+            if not isinstance(message, dict) or not isinstance(message.get("tool_calls") or [], list) or any(
+                    not isinstance(call, dict) for call in message.get("tool_calls") or []):
+                raise ChatUnavailable(INVALID_RESPONSE)
+            return message
         raise ChatUnavailable("Dịch vụ AI đang lỗi, thử lại sau.")

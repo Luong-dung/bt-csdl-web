@@ -214,3 +214,54 @@ def test_search_tournaments_filters(session_factory, tournaments):
         assert names({'status': 'ONGOING'}) == ['Khác']
         assert names({'limit': 1}) == ['Khác']
         assert names({'name': 'không có'}) == []
+
+
+def test_malformed_upstream_message_is_503_and_stored(session_factory):
+    """Review #130: end to end with the real client, a null message gives 503 and a FAILED row."""
+    import httpx
+
+    from modules.chatbot.client import OpenAICompatibleClient
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={'choices': [{'message': None}]}))
+    real = OpenAICompatibleClient('https://ai.example.test/v1', 'k', 'm', 100, 5, transport=transport)
+    response = make_app(session_factory, real).post(CHAT, json={'question': 'x'})
+    assert response.status_code == 503 and 'không hợp lệ' in response.json()['detail']
+    assert [row.status for row in history(session_factory)] == ['FAILED']
+
+
+def test_database_error_in_a_tool_goes_back_to_the_model(session_factory, monkeypatch):
+    """Review #130: a DB error inside a tool is an error result, the session stays usable, the row saves."""
+    from sqlalchemy.exc import OperationalError
+
+    import modules.chatbot.tools as tools_module
+
+    def broken(db, args):
+        raise OperationalError('SELECT 1', {}, Exception('db down'))
+
+    monkeypatch.setitem(tools_module.TOOLS, 'search_tournaments',
+                        tools_module.ChatTool('search_tournaments', 'x', tools_module.SearchTournamentsArgs, broken))
+    fake = FakeClient({'tool_calls': [tool_call('search_tournaments', {})]}, {'content': 'Lỗi dữ liệu.'})
+    response = make_app(session_factory, fake).post(CHAT, json={'question': 'x'})
+    assert response.status_code == 200 and response.json()['answer'] == 'Lỗi dữ liệu.'
+    assert json.loads(fake.calls[1]['messages'][3]['content']) == {'error': 'Không đọc được dữ liệu, thử lại sau.'}
+    assert [row.status for row in history(session_factory)] == ['ANSWERED']
+
+
+def test_like_wildcards_in_names_are_literal(session_factory, tournaments):
+    """Review #130: '%' or '_' from the model must not match every tournament."""
+    with session_factory() as db:
+        for pattern in ['%', '_', 'W49%Cup']:
+            assert json.loads(run_tool(db, 'search_tournaments', {'name': pattern})) == []
+
+
+def test_configured_client_is_built_once(monkeypatch):
+    """Review #130: one client (and HTTP pool) per process, not one per request."""
+    import routes.chat as chat_routes
+    from test_chatbot_providers import settings as provider_settings
+
+    monkeypatch.setattr(chat_routes, 'get_settings', lambda: provider_settings(GROQ_API_KEY='k'))
+    chat_routes._configured_client.cache_clear()
+    try:
+        first = chat_routes.get_chat_client()
+        assert first is not None and chat_routes.get_chat_client() is first
+    finally:
+        chat_routes._configured_client.cache_clear()

@@ -5,15 +5,19 @@ and returns a compact JSON-able value: the free model tier counts tokens per min
 never write. W49-02 adds the full set (tournament detail, bracket, standings, matches, teams).
 """
 import json
+import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from modules.catalog.models import Game
 from modules.tournaments.models import Tournament
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -46,7 +50,7 @@ def search_tournaments(db: Session, args: SearchTournamentsArgs) -> list[dict[st
              .order_by(Tournament.start_date.desc(), Tournament.tournament_id.desc())
              .limit(args.limit))
     if args.name and args.name.strip():
-        query = query.where(func.lower(Tournament.name).contains(args.name.strip().lower()))
+        query = query.where(func.lower(Tournament.name).contains(args.name.strip().lower(), autoescape=True))
     if args.status:
         query = query.where(Tournament.status == args.status)
     return [{"tournament_id": tid, "name": name, "status": status, "format": fmt, "game": game,
@@ -78,4 +82,11 @@ def run_tool(db: Session, name: str, raw_arguments: Any) -> str:
         parsed = tool.arguments.model_validate(arguments)
     except (ValueError, ValidationError) as error:
         return json.dumps({"error": f"Tham số không hợp lệ: {error}"}, ensure_ascii=False)
-    return json.dumps(tool.handler(db, parsed), ensure_ascii=False, default=str)
+    try:
+        result = tool.handler(db, parsed)
+    except SQLAlchemyError:
+        # Keep the session usable (PostgreSQL aborts the transaction) so the history row still saves.
+        db.rollback()
+        logger.exception("Chat tool %s failed", name)
+        return json.dumps({"error": "Không đọc được dữ liệu, thử lại sau."}, ensure_ascii=False)
+    return json.dumps(result, ensure_ascii=False, default=str)

@@ -75,3 +75,12 @@ def test_bad_responses_raise_without_leaking_the_key(response):
     with pytest.raises(ChatUnavailable) as error:
         client.complete([], [])
     assert 'secret-key' not in error.value.message
+
+
+@pytest.mark.parametrize('message', [None, 'text', [], {'content': 'x', 'tool_calls': 'oops'},
+                                     {'tool_calls': [None]}])
+def test_malformed_message_is_reported_not_returned(message):
+    """Review #130: a null/odd message used to reach the tool loop and crash it (500)."""
+    client, _, _ = make_client(httpx.Response(200, json={'choices': [{'message': message}]}))
+    with pytest.raises(ChatUnavailable, match='không hợp lệ'):
+        client.complete([], [])

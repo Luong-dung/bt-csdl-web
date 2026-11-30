@@ -15,7 +15,7 @@ Biến môi trường của backend (xem `backend/.env.example`):
 | `CHAT_MAX_TOKENS` | `800` | Giới hạn độ dài câu trả lời. |
 | `CHAT_MAX_TOOL_ROUNDS` | `4` | Số lượt gọi tool tối đa mỗi câu hỏi; mỗi lượt chạy tối đa 5 tool. |
 | `CHAT_MAX_TOOL_RESULT_CHARS` | `4000` | Kết quả tool dài hơn bị cắt (gói Free tính token theo phút). |
-| `CHAT_RATE_LIMIT_PER_MINUTE` | `10` | Số câu hỏi mỗi phút cho một địa chỉ IP (trong một tiến trình backend). |
+| `CHAT_RATE_LIMIT_PER_MINUTE` | `10` | Số câu hỏi mỗi phút cho một địa chỉ IP (trong một tiến trình backend). Tính theo IP kết nối trực tiếp: nếu deploy sau reverse proxy thì mọi người dùng chung IP của proxy, phải đọc IP thật từ header của proxy (chưa làm, hiện chạy local). |
 | `CHAT_TIMEOUT_SECONDS` | `30` | Timeout mỗi request tới dịch vụ AI. |
 
 ### Thêm nhà cung cấp hoặc bot local khác
@@ -83,7 +83,8 @@ Quy tắc:
 - **Chỉ đọc**: `kind` luôn là `"read"`; không `db.add`/`commit`/`delete`, không SQL thô từ tham số.
 - **Chỉ dữ liệu công khai**: giống người dùng ẩn danh xem qua API; không email, roster nháp, assignment, audit, dữ liệu admin.
 - **Gọn**: chỉ các trường cần trả lời, giới hạn số dòng (`limit` tối đa nhỏ).
-- Tham số sai, tool không tồn tại, JSON hỏng: `run_tool` trả `{"error": ...}` cho model, không ném lỗi ra API.
+- Tham số sai, tool không tồn tại, JSON hỏng, lỗi đọc DB (`SQLAlchemyError`, session được rollback): `run_tool` trả `{"error": ...}` cho model, không ném lỗi ra API.
+- Tìm theo tên dùng `contains(..., autoescape=True)` để `%`/`_` trong tham số không thành ký tự đại diện.
 
 Tool mẫu hiện có: `search_tournaments(name?, status?, limit≤10)`.
 

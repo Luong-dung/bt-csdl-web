@@ -1,5 +1,6 @@
 """W49-01: read-only chatbot endpoint (ADR-002). Anonymous, rate limited, off without an API key."""
 import time
+from functools import lru_cache
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -46,8 +47,14 @@ class ChatStatus(BaseModel):
     enabled: bool
 
 
-def get_chat_client() -> ChatClient | None:
+@lru_cache(maxsize=1)
+def _configured_client() -> ChatClient | None:
+    # One client per process so its HTTP connection pool is reused (settings are cached too).
     return build_client(get_settings())
+
+
+def get_chat_client() -> ChatClient | None:
+    return _configured_client()
 
 
 def get_rate_limiter() -> RateLimiter:
