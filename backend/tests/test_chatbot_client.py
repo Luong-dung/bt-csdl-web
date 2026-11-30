@@ -78,7 +78,7 @@ def test_bad_responses_raise_without_leaking_the_key(response):
 
 
 @pytest.mark.parametrize('message', [None, 'text', [], {'content': 'x', 'tool_calls': 'oops'},
-                                     {'tool_calls': [None]}])
+                                     {'tool_calls': [None]}, {'tool_calls': [{'id': 'a', 'function': 'x'}]}])
 def test_malformed_message_is_reported_not_returned(message):
     """Review #130: a null/odd message used to reach the tool loop and crash it (500)."""
     client, _, _ = make_client(httpx.Response(200, json={'choices': [{'message': message}]}))

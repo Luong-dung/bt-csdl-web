@@ -84,8 +84,10 @@ class OpenAICompatibleClient:
             except (ValueError, KeyError, IndexError, TypeError) as error:
                 raise ChatUnavailable(INVALID_RESPONSE) from error
             # A null or odd message would otherwise crash the tool loop (500) instead of a clean 503.
-            if not isinstance(message, dict) or not isinstance(message.get("tool_calls") or [], list) or any(
-                    not isinstance(call, dict) for call in message.get("tool_calls") or []):
+            calls = message.get("tool_calls") if isinstance(message, dict) else None
+            if not isinstance(message, dict) or not isinstance(calls or [], list) or any(
+                    not isinstance(call, dict) or not isinstance(call.get("function") or {}, dict)
+                    for call in calls or []):
                 raise ChatUnavailable(INVALID_RESPONSE)
             return message
         raise ChatUnavailable("Dịch vụ AI đang lỗi, thử lại sau.")
