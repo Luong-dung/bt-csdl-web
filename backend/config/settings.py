@@ -18,6 +18,16 @@ class Settings(BaseSettings):
     DB_NAME: str = "esports_tournament"
     DB_USER: str = "postgres"
     DB_PASSWORD: str = ""
+    # W49-01 chatbot (ADR-002): any OpenAI-compatible chat API, Groq free tier by default.
+    # An empty key turns the chatbot off (503); the rest of the system is unaffected.
+    GROQ_API_KEY: str = ""
+    CHAT_BASE_URL: str = "https://api.groq.com/openai/v1"
+    CHAT_MODEL: str = "openai/gpt-oss-120b"
+    CHAT_MAX_TOKENS: int = 800
+    CHAT_MAX_TOOL_ROUNDS: int = 4
+    CHAT_MAX_TOOL_RESULT_CHARS: int = 4000
+    CHAT_RATE_LIMIT_PER_MINUTE: int = 10
+    CHAT_TIMEOUT_SECONDS: float = 30.0
 
     @property
     def DATABASE_URL(self) -> str:
