@@ -261,6 +261,23 @@ CREATE TABLE chat_messages (
 CREATE INDEX ix_chat_messages_session_message ON chat_messages (session_id, message_id);
 CREATE INDEX ix_chat_messages_created_at ON chat_messages (created_at);
 
+-- W49-05: per-game scores of a best-of series, written once with the match result (optional detail).
+CREATE TABLE match_games (
+    game_id SERIAL PRIMARY KEY,
+    match_id INTEGER NOT NULL,
+    game_no INTEGER NOT NULL,
+    score_team1 INTEGER NOT NULL,
+    score_team2 INTEGER NOT NULL,
+    winner_id INTEGER NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT fk_match_games_match FOREIGN KEY (match_id) REFERENCES matches (match_id) ON DELETE CASCADE,
+    CONSTRAINT fk_match_games_winner FOREIGN KEY (winner_id) REFERENCES teams (team_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_match_games_match_game UNIQUE (match_id, game_no),
+    CONSTRAINT ck_match_games_game_no CHECK (game_no BETWEEN 1 AND 7),
+    CONSTRAINT ck_match_games_scores CHECK (score_team1 >= 0 AND score_team2 >= 0),
+    CONSTRAINT ck_match_games_no_draw CHECK (score_team1 <> score_team2)
+);
+
 -- Redundant single-column indexes on primary keys, created by the initial migration (model index=True).
 -- Mirrored here so the file matches `alembic upgrade head`; candidate for a cleanup migration.
 CREATE INDEX ix_roles_role_id ON roles (role_id);
