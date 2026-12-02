@@ -86,11 +86,27 @@ Quy tắc:
 - Tham số sai, tool không tồn tại, JSON hỏng, lỗi đọc DB (`SQLAlchemyError`, session được rollback): `run_tool` trả `{"error": ...}` cho model, không ném lỗi ra API.
 - Tìm theo tên dùng `contains(..., autoescape=True)` để `%`/`_` trong tham số không thành ký tự đại diện.
 
-Tool mẫu hiện có: `search_tournaments(name?, status?, limit≤10)`.
+### Bộ tool hiện có (W49-02)
+
+Mọi tool chỉ đọc, trả đúng dữ liệu người dùng ẩn danh xem được qua API công khai (bảng xếp hạng dùng chung `core.standings.bracket_standings` với `GET .../bracket/standings`, trận dùng `match_reads`, đội chỉ tính đơn `APPROVED`). Giờ thi đấu trả theo giờ Việt Nam (`YYYY-MM-DD HH:MM`, UTC+7). Giải không tồn tại hoặc chưa có nhánh đấu thì tool trả `{"error": ...}` để model tự báo không tìm thấy.
+
+| Tool | Tham số | Trả về | Câu hỏi mẫu |
+|---|---|---|---|
+| `search_tournaments` | `name?`, `status?`, `limit≤10` | mã giải, tên, trạng thái, thể thức, game, ngày | "Giải nào đang diễn ra?" |
+| `get_tournament` | `tournament_id` | chi tiết, khu vực, mô tả, các vòng, đội đã duyệt, `has_bracket`, `standings_status`, `champion` (chỉ khi chung kết xong) | "Đội nào vô địch giải X?" |
+| `get_standings` | `tournament_id`, `team_name?` | `status` (`PROVISIONAL`/`FINAL`/`CANCELLED`), từng đội: `rank` (null = chưa bị loại), `still_in_bracket`, thắng/thua/số trận | "Đội X đứng hạng mấy ở giải Y?" |
+| `get_bracket` | `tournament_id`, `round?` (1–6) | các trận theo vòng (`bracket_round`, `position`), hai đội, tỉ số, đội thắng, giờ; `remaining_teams` | "Giải X còn những đội nào?" |
+| `list_matches` | `tournament_id?`, `team_name?`, `when` (`upcoming`/`recent`), `limit≤10` | trận sắp tới (sớm nhất trước, bỏ trận của giải đã kết thúc/hủy) hoặc kết quả mới nhất | "Trận tiếp theo của đội X là khi nào?" |
+| `search_teams` | `name` (tên hoặc tag), `limit≤10` | mã đội, tên, tag, game, tối đa 5 giải đội đã được duyệt | "Đội X đang đá giải nào?" |
+
+Không tool nào trả email, username, roster, đơn đăng ký chưa duyệt, phân quyền hay audit (`test_chatbot_tools.py::test_no_tool_result_exposes_private_fields`). Toàn bộ schema 6 tool khoảng 4,5 nghìn ký tự, được gửi kèm mỗi lượt gọi model.
+
+**Chưa làm:** chưa thử với Groq thật (máy chạy test chưa có khóa), nên chưa chốt model mặc định. Khi có khóa, chạy bộ câu mẫu ở mục 5 bằng tay rồi ghi kết quả vào bảng tuần.
 
 ## 5. Kiểm thử
 
 - `tests/test_chatbot.py`: endpoint (503 khi tắt, trả lời trực tiếp, vòng tool, tool lỗi/tham số độc, giới hạn lượt/số tool, cắt kết quả, 503 khi dịch vụ lỗi có `Retry-After`, 422, 429, lưu `chat_messages`), mọi tool là `read`, schema tool có `additionalProperties: false`. Chạy SQLite và PostgreSQL.
 - `tests/test_chatbot_providers.py`: chọn nhà cung cấp (Groq tắt khi thiếu khóa, khóa Groq không gửi sang nhà cung cấp khác, bot local không gửi header khóa, thiếu model/URL thì tắt, tên lạ thì tắt, nhà cung cấp mới tự mang client).
 - `tests/test_chatbot_client.py`: client với `httpx.MockTransport` (body gửi đi, 429 ngắn/dài, hết hạn mức ngày, 5xx, lỗi mạng, phản hồi hỏng không lộ khóa).
+- `tests/test_chatbot_tools.py` (W49-02): chạy trên dữ liệu kịch bản demo W48-01; so kết quả từng tool với API công khai (bảng xếp hạng, bracket, đội đã duyệt), đội vô địch, đội còn lại, trận sắp tới/gần đây, chỉ hiện giải đã duyệt, lỗi trả cho model, không lộ trường riêng tư; bộ câu mẫu ADR-002 (hạng của đội, trận tiếp theo, đội vô địch, đội còn lại, câu ngoài phạm vi) chạy qua vòng tool với model giả. SQLite và PostgreSQL.
 - CI không gọi Groq thật: test thay client bằng `FakeClient` qua `app.dependency_overrides[get_chat_client]`.

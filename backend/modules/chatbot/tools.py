@@ -2,20 +2,28 @@
 
 Every tool reads public data only, exactly what an anonymous visitor sees through the public API,
 and returns a compact JSON-able value: the free model tier counts tokens per minute. Tools must
-never write. W49-02 adds the full set (tournament detail, bracket, standings, matches, teams).
+never write. W49-02: tournament detail, standings, bracket, matches and teams, reusing the same
+reads as the public API (``core.standings``, ``match_reads``, APPROVED registrations only).
+Times are given in Vietnam time (UTC+7), the zone the demo audience reads.
 """
 import json
 import logging
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from modules.catalog.models import Game
-from modules.tournaments.models import Tournament
+from core.brackets import get_bracket
+from core.matches import as_utc
+from core.standings import bracket_standings
+from modules.catalog.models import CompetitionArea, Game
+from modules.teams.models import Team
+from modules.tournaments.match_schemas import MatchRead, match_reads
+from modules.tournaments.models import BracketMatch, Match, Stage, Tournament, TournamentRegistration
 
 logger = logging.getLogger(__name__)
 
@@ -58,11 +66,207 @@ def search_tournaments(db: Session, args: SearchTournamentsArgs) -> list[dict[st
             for tid, name, status, fmt, start, end, game in db.execute(query)]
 
 
+VN = timezone(timedelta(hours=7))
+INT_MAX = 2147483647
+
+
+def vn_time(value: datetime | None) -> str | None:
+    return as_utc(value).astimezone(VN).strftime("%Y-%m-%d %H:%M") if value else None
+
+
+def not_found(tournament_id: int) -> dict[str, str]:
+    return {"error": f"Không tìm thấy giải #{tournament_id}."}
+
+
+def contains(column, text: str):
+    return func.lower(column).contains(text.strip().lower(), autoescape=True)
+
+
+def compact_match(read: MatchRead) -> dict[str, Any]:
+    """One match in few tokens: names instead of nested objects, score only once COMPLETED."""
+    item = {"match_id": read.match_id, "tournament_id": read.tournament_id, "stage": read.stage_name,
+            "round": read.round_no, "team1": read.team1.name if read.team1 else None,
+            "team2": read.team2.name if read.team2 else None, "status": read.status,
+            "scheduled_at": vn_time(read.scheduled_at)}
+    if read.result:
+        winner = read.team1 if read.team1 and read.team1.team_id == read.result.winner_id else read.team2
+        item.update(score=f"{read.result.score_team1}-{read.result.score_team2}",
+                    winner=winner.name if winner else None)
+    return item
+
+
+def standings_table(db: Session, tournament_id: int) -> tuple[str, list[dict[str, Any]]] | None:
+    """Public standings of the tournament's bracket (same source as GET .../bracket/standings), or None."""
+    bracket = get_bracket(db, tournament_id)
+    if bracket is None:
+        return None
+    status, order, stats = bracket_standings(db, bracket)
+    names = dict(db.execute(select(Team.team_id, Team.name).where(Team.team_id.in_(order))).all()) if order else {}
+    return status, [{"team_id": tid, "team": names[tid], "rank": stats[tid]["rank"],
+                     "still_in_bracket": stats[tid]["rank"] is None, "wins": stats[tid]["wins"],
+                     "losses": stats[tid]["losses"], "matches_played": stats[tid]["matches_played"]}
+                    for tid in order]
+
+
+class TournamentArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tournament_id: int = Field(gt=0, le=INT_MAX, description="Mã giải (tournament_id), lấy từ search_tournaments")
+
+
+def get_tournament(db: Session, args: TournamentArgs) -> dict[str, Any]:
+    tournament = db.get(Tournament, args.tournament_id)
+    if tournament is None:
+        return not_found(args.tournament_id)
+    game = db.get(Game, tournament.game_id)
+    area = db.get(CompetitionArea, tournament.area_id) if tournament.area_id else None
+    teams = db.execute(select(Team.team_id, Team.name)
+                       .join(TournamentRegistration, TournamentRegistration.team_id == Team.team_id)
+                       .where(TournamentRegistration.tournament_id == tournament.tournament_id,
+                              TournamentRegistration.status == "APPROVED")
+                       .order_by(Team.name, Team.team_id)).all()
+    stages = db.scalars(select(Stage.name).where(Stage.tournament_id == tournament.tournament_id)
+                        .order_by(Stage.sequence_order, Stage.stage_id)).all()
+    standings = standings_table(db, tournament.tournament_id)
+    champion = None
+    if standings and standings[0] == "FINAL":
+        champion = next((row["team"] for row in standings[1] if row["rank"] == 1), None)
+    return {"tournament_id": tournament.tournament_id, "name": tournament.name, "status": tournament.status,
+            "format": tournament.format, "game": game.name if game else None, "area": area.name if area else None,
+            "start_date": tournament.start_date.isoformat(),
+            "end_date": tournament.end_date.isoformat() if tournament.end_date else None,
+            "description": tournament.description, "stages": list(stages),
+            "approved_teams": [{"team_id": tid, "name": name} for tid, name in teams],
+            "has_bracket": standings is not None, "standings_status": standings[0] if standings else None,
+            "champion": champion}
+
+
+class StandingsArgs(TournamentArgs):
+    team_name: str | None = Field(default=None, max_length=100,
+                                  description="Chỉ lấy dòng của đội có tên chứa chuỗi này (không phân biệt hoa thường)")
+
+
+def get_standings(db: Session, args: StandingsArgs) -> dict[str, Any]:
+    if db.get(Tournament, args.tournament_id) is None:
+        return not_found(args.tournament_id)
+    standings = standings_table(db, args.tournament_id)
+    if standings is None:
+        return {"error": f"Giải #{args.tournament_id} chưa có nhánh đấu nên chưa có bảng xếp hạng."}
+    status, rows = standings
+    if args.team_name and args.team_name.strip():
+        needle = args.team_name.strip().lower()
+        rows = [row for row in rows if needle in row["team"].lower()]
+    return {"tournament_id": args.tournament_id, "status": status, "items": rows}
+
+
+class BracketArgs(TournamentArgs):
+    round: int | None = Field(default=None, ge=1, le=6, description="Chỉ lấy một vòng (1 = vòng đầu)")
+
+
+def get_bracket_tool(db: Session, args: BracketArgs) -> dict[str, Any]:
+    if db.get(Tournament, args.tournament_id) is None:
+        return not_found(args.tournament_id)
+    bracket = get_bracket(db, args.tournament_id)
+    if bracket is None:
+        return {"error": f"Giải #{args.tournament_id} chưa có nhánh đấu."}
+    query = (select(BracketMatch.round_index, BracketMatch.position, Match)
+             .join(Match, Match.match_id == BracketMatch.match_id)
+             .where(BracketMatch.bracket_id == bracket.bracket_id)
+             .order_by(BracketMatch.round_index, BracketMatch.position))
+    if args.round is not None:
+        query = query.where(BracketMatch.round_index == args.round)
+    rows = db.execute(query).all()
+    reads = match_reads(db, [match for *_, match in rows])
+    _, standings = standings_table(db, args.tournament_id)
+    return {"tournament_id": args.tournament_id, "team_count": bracket.team_count,
+            "round_count": bracket.round_count,
+            "remaining_teams": [row["team"] for row in standings if row["still_in_bracket"]],
+            "matches": [compact_match(read) | {"bracket_round": round_index, "position": position}
+                        for (round_index, position, _), read in zip(rows, reads)]}
+
+
+class MatchesArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tournament_id: int | None = Field(default=None, gt=0, le=INT_MAX, description="Chỉ lấy trận của giải này")
+    team_name: str | None = Field(default=None, max_length=100,
+                                  description="Chỉ lấy trận có đội có tên chứa chuỗi này")
+    when: Literal["upcoming", "recent"] = Field(
+        default="upcoming", description="upcoming: trận chưa đá/đang đá, sớm nhất trước; "
+                                        "recent: trận đã có kết quả, mới nhất trước")
+    limit: int = Field(default=5, ge=1, le=10, description="Số trận tối đa trả về")
+
+
+def list_matches(db: Session, args: MatchesArgs) -> dict[str, Any] | list[dict[str, Any]]:
+    query = select(Match).join(Tournament, Tournament.tournament_id == Match.tournament_id)
+    if args.tournament_id is not None:
+        if db.get(Tournament, args.tournament_id) is None:
+            return not_found(args.tournament_id)
+        query = query.where(Match.tournament_id == args.tournament_id)
+    if args.team_name and args.team_name.strip():
+        team_ids = select(Team.team_id).where(contains(Team.name, args.team_name))
+        query = query.where(or_(Match.team1_id.in_(team_ids), Match.team2_id.in_(team_ids)))
+    if args.when == "upcoming":
+        # A PENDING match of a finished or cancelled tournament will never be played.
+        query = (query.where(Match.status.in_(["PENDING", "ONGOING"]),
+                             Tournament.status.in_(["UPCOMING", "ONGOING"]))
+                 .order_by(Match.scheduled_at.is_(None), Match.scheduled_at, Match.match_id))
+    else:
+        query = (query.where(Match.status == "COMPLETED")
+                 .order_by(Match.scheduled_at.is_(None), Match.scheduled_at.desc(), Match.match_id.desc()))
+    return [compact_match(read) for read in match_reads(db, list(db.scalars(query.limit(args.limit))))]
+
+
+class TeamsArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=100, description="Một phần tên hoặc tag của đội")
+    limit: int = Field(default=5, ge=1, le=10, description="Số đội tối đa trả về")
+
+
+def search_teams(db: Session, args: TeamsArgs) -> list[dict[str, Any]]:
+    rows = db.execute(select(Team.team_id, Team.name, Team.tag, Game.name)
+                      .join(Game, Game.game_id == Team.game_id)
+                      .where(or_(contains(Team.name, args.name), contains(Team.tag, args.name)))
+                      .order_by(Team.name, Team.team_id).limit(args.limit)).all()
+    entered: dict[int, list[dict[str, Any]]] = {row[0]: [] for row in rows}
+    if entered:
+        # Only APPROVED registrations are public (same as GET /tournaments/{id}/teams).
+        for team_id, tournament_id, name, status in db.execute(
+                select(TournamentRegistration.team_id, Tournament.tournament_id, Tournament.name, Tournament.status)
+                .join(Tournament, Tournament.tournament_id == TournamentRegistration.tournament_id)
+                .where(TournamentRegistration.team_id.in_(list(entered)),
+                       TournamentRegistration.status == "APPROVED")
+                .order_by(Tournament.start_date.desc(), Tournament.tournament_id.desc())):
+            if len(entered[team_id]) < 5:
+                entered[team_id].append({"tournament_id": tournament_id, "name": name, "status": status})
+    return [{"team_id": tid, "name": name, "tag": tag, "game": game, "tournaments": entered[tid]}
+            for tid, name, tag, game in rows]
+
+
 TOOLS: dict[str, ChatTool] = {tool.name: tool for tool in [
     ChatTool("search_tournaments",
              "Tìm giải đấu theo một phần tên và/hoặc trạng thái. Trả về mã giải (tournament_id), "
              "tên, trạng thái, thể thức, game và ngày bắt đầu/kết thúc.",
              SearchTournamentsArgs, search_tournaments),
+    ChatTool("get_tournament",
+             "Chi tiết một giải: trạng thái, game, khu vực, ngày, mô tả, các vòng, danh sách đội đã được duyệt, "
+             "có nhánh đấu chưa và đội vô địch (champion, chỉ có khi đã đá xong chung kết).",
+             TournamentArgs, get_tournament),
+    ChatTool("get_standings",
+             "Bảng xếp hạng của giải theo nhánh đấu: hạng (rank), số trận/thắng/thua của từng đội. "
+             "rank null và still_in_bracket true nghĩa là đội chưa bị loại. status FINAL là đã chốt, "
+             "PROVISIONAL là đang đá. Dùng team_name để hỏi hạng của một đội.",
+             StandingsArgs, get_standings),
+    ChatTool("get_bracket",
+             "Nhánh đấu loại trực tiếp của giải: các trận theo vòng (bracket_round, position), hai đội, "
+             "tỉ số, đội thắng, giờ thi đấu (giờ Việt Nam) và remaining_teams là các đội còn lại chưa bị loại.",
+             BracketArgs, get_bracket_tool),
+    ChatTool("list_matches",
+             "Lịch trận hoặc kết quả gần đây, lọc theo giải và/hoặc tên đội. when=upcoming cho trận sắp tới "
+             "(trận tiếp theo là phần tử đầu tiên), when=recent cho kết quả mới nhất. Giờ theo giờ Việt Nam.",
+             MatchesArgs, list_matches),
+    ChatTool("search_teams",
+             "Tìm đội theo một phần tên hoặc tag. Trả về mã đội, tên, tag, game và các giải đội đã được duyệt "
+             "tham gia.",
+             TeamsArgs, search_teams),
 ]}
 
 

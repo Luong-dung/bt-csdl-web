@@ -1,0 +1,225 @@
+"""W49-02: chatbot read tools on the W48-01 demo scenario (SQLite by default, PostgreSQL with --postgres).
+
+Each tool must return what an anonymous visitor sees through the public API, so results are compared
+with the real endpoints on the same data. Sample questions (ADR-002) run through the tool loop with a
+scripted model: no real model is called.
+"""
+import json
+from datetime import date
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from config.database import get_db
+from main import create_app
+from modules.chatbot.service import run_chat
+from modules.chatbot.tools import TOOLS, run_tool
+from modules.tournaments.models import Tournament
+from seed_demo_scenario import CUP, DRAFT, LEAGUE, OPEN
+from test_chatbot import FakeClient, tool_call
+from test_seed_demo_scenario import connection, seed_all, session  # noqa: F401  (fixture)
+
+pytestmark = pytest.mark.postgres
+
+TODAY = date(2027, 1, 10)  # the scenario then schedules unplayed matches on 2027-01-11 19:00/21:00 (VN)
+SENSITIVE_KEYS = {'email', 'password', 'password_hash', 'created_by', 'user_id', 'username', 'roster',
+                  'registration_id', 'assignment_id', 'details', 'real_name'}
+
+
+@pytest.fixture
+def scenario(connection):  # noqa: F811
+    seed_all(connection, today=TODAY)
+    with session(connection) as db:
+        ids = dict(db.execute(select(Tournament.name, Tournament.tournament_id)).all())
+    app = create_app()
+
+    def override_db():
+        with session(connection) as db:
+            yield db
+
+    app.dependency_overrides[get_db] = override_db
+    return {'connection': connection, 'ids': ids, 'api': TestClient(app)}
+
+
+def call(scenario, tool, **arguments):
+    with session(scenario['connection']) as db:
+        return json.loads(run_tool(db, tool, json.dumps(arguments)))
+
+
+def api(scenario, path):
+    response = scenario['api'].get('/api/v1' + path)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def keys(value):
+    if isinstance(value, dict):
+        return set(value) | set().union(*(keys(v) for v in value.values()))
+    if isinstance(value, list):
+        return set().union(*(keys(v) for v in value)) if value else set()
+    return set()
+
+
+def test_every_tool_is_read_only_with_a_strict_schema():
+    assert set(TOOLS) == {'search_tournaments', 'get_tournament', 'get_standings', 'get_bracket',
+                          'list_matches', 'search_teams'}
+    for tool in TOOLS.values():
+        assert tool.kind == 'read'
+        assert tool.schema()['function']['parameters']['additionalProperties'] is False
+
+
+@pytest.mark.parametrize('name', [CUP, OPEN])
+def test_standings_and_bracket_match_the_public_api(scenario, name):
+    tid = scenario['ids'][name]
+    public = api(scenario, f'/tournaments/{tid}/bracket/standings')
+    tool = call(scenario, 'get_standings', tournament_id=tid)
+    assert tool['status'] == public['status']
+    assert [(r['team_id'], r['team'], r['rank'], r['wins'], r['losses'], r['matches_played']) for r in tool['items']] == [
+        (i['team']['team_id'], i['team']['name'], i['rank'], i['wins'], i['losses'], i['matches_played'])
+        for i in public['items']]
+
+    bracket = api(scenario, f'/tournaments/{tid}/bracket')
+    tool = call(scenario, 'get_bracket', tournament_id=tid)
+    assert [(m['match_id'], m['status'], m['bracket_round'], m['position']) for m in tool['matches']] == [
+        (n['match']['match_id'], n['match']['status'], n['round_index'], n['position']) for n in bracket['matches']]
+    for mine, node in zip(tool['matches'], bracket['matches']):
+        result = node['match']['result']
+        assert ('score' in mine) == (result is not None)
+        if result:
+            assert mine['score'] == f"{result['score_team1']}-{result['score_team2']}"
+    assert tool['remaining_teams'] == [i['team']['name'] for i in public['items'] if i['rank'] is None]
+    assert len(call(scenario, 'get_bracket', tournament_id=tid, round=1)['matches']) == 2
+
+
+@pytest.mark.parametrize('name', [CUP, OPEN, LEAGUE, DRAFT])
+def test_tournament_detail_lists_only_approved_teams(scenario, name):
+    tid = scenario['ids'][name]
+    detail = call(scenario, 'get_tournament', tournament_id=tid)
+    public = api(scenario, f'/tournaments/{tid}')
+    assert (detail['name'], detail['status'], detail['start_date']) == (public['name'], public['status'],
+                                                                         public['start_date'])
+    assert detail['approved_teams'] == [{'team_id': t['team_id'], 'name': t['name']}
+                                        for t in api(scenario, f'/tournaments/{tid}/teams')]
+    assert detail['has_bracket'] == (name in (CUP, OPEN))
+
+
+def test_champion_only_after_the_final(scenario):
+    cup = call(scenario, 'get_tournament', tournament_id=scenario['ids'][CUP])
+    [first] = [r for r in call(scenario, 'get_standings', tournament_id=scenario['ids'][CUP])['items'] if r['rank'] == 1]
+    assert cup['standings_status'] == 'FINAL' and cup['champion'] == first['team']
+    final = call(scenario, 'get_bracket', tournament_id=scenario['ids'][CUP], round=2)['matches'][0]
+    assert final['winner'] == cup['champion']
+    open_ = call(scenario, 'get_tournament', tournament_id=scenario['ids'][OPEN])
+    assert open_['standings_status'] == 'PROVISIONAL' and open_['champion'] is None
+    assert len(call(scenario, 'get_bracket', tournament_id=scenario['ids'][OPEN])['remaining_teams']) == 3
+
+
+def test_upcoming_and_recent_matches(scenario):
+    upcoming = call(scenario, 'list_matches')
+    # Only the Open still has matches to play: semifinal 2 tomorrow 19:00, then the final at 21:00.
+    assert [(m['tournament_id'], m['scheduled_at']) for m in upcoming] == [
+        (scenario['ids'][OPEN], '2027-01-11 19:00'), (scenario['ids'][OPEN], '2027-01-11 21:00')]
+    assert upcoming[0]['team1'] and upcoming[0]['team2'] and 'score' not in upcoming[0]
+    assert upcoming[1]['team2'] is None  # final waits for the semifinal 2 winner
+
+    team = upcoming[0]['team1']
+    assert [m['match_id'] for m in call(scenario, 'list_matches', team_name=team.upper())] == [upcoming[0]['match_id']]
+    recent = call(scenario, 'list_matches', when='recent', limit=10)
+    assert len(recent) == 4 and all(m['status'] == 'COMPLETED' and m['winner'] for m in recent)
+    assert [m['scheduled_at'] for m in recent] == sorted((m['scheduled_at'] for m in recent), reverse=True)
+    assert call(scenario, 'list_matches', tournament_id=scenario['ids'][CUP]) == []
+    assert len(call(scenario, 'list_matches', tournament_id=scenario['ids'][CUP], when='recent')) == 3
+
+
+def test_team_search_shows_only_approved_tournaments(scenario):
+    [bravo] = call(scenario, 'search_teams', name='bravo')
+    # Bravo is APPROVED in Cup and Open but only PENDING in the League: the League is not public for it.
+    assert {t['name'] for t in bravo['tournaments']} == {CUP, OPEN}
+    assert [t['tag'] for t in call(scenario, 'search_teams', name='DEMO48C')] == ['DEMO48C']
+    assert call(scenario, 'search_teams', name='%') == [] and call(scenario, 'search_teams', name='_') == []
+
+
+@pytest.mark.parametrize('name,arguments,message', [
+    ('get_standings', {'tournament_id': 'draft'}, 'chưa có nhánh đấu'),
+    ('get_bracket', {'tournament_id': 'draft'}, 'chưa có nhánh đấu'),
+    ('get_tournament', {'tournament_id': 999999}, 'Không tìm thấy giải #999999'),
+    ('get_standings', {'tournament_id': 999999}, 'Không tìm thấy giải'),
+    ('get_bracket', {'tournament_id': 999999}, 'Không tìm thấy giải'),
+    ('list_matches', {'tournament_id': 999999}, 'Không tìm thấy giải'),
+    ('get_tournament', {'tournament_id': 0}, 'Tham số không hợp lệ'),
+    ('get_bracket', {'tournament_id': 'draft', 'round': 7}, 'Tham số không hợp lệ'),
+    ('list_matches', {'when': 'tomorrow'}, 'Tham số không hợp lệ'),
+    ('search_teams', {}, 'Tham số không hợp lệ'),
+    ('get_standings', {'tournament_id': 'draft', 'user_id': 1}, 'Tham số không hợp lệ'),
+])
+def test_errors_are_returned_to_the_model(scenario, name, arguments, message):
+    if arguments.get('tournament_id') == 'draft':
+        arguments = arguments | {'tournament_id': scenario['ids'][DRAFT]}
+    assert message in call(scenario, name, **arguments)['error']
+
+
+def test_no_tool_result_exposes_private_fields(scenario):
+    results = [call(scenario, 'search_tournaments', limit=10), call(scenario, 'search_teams', name='demo', limit=10),
+               call(scenario, 'list_matches', limit=10), call(scenario, 'list_matches', when='recent', limit=10)]
+    for tid in scenario['ids'].values():
+        results += [call(scenario, name, tournament_id=tid) for name in ('get_tournament', 'get_standings', 'get_bracket')]
+    text = json.dumps(results, ensure_ascii=False)
+    assert '@' not in text and 'demo_player' not in text and 'demo_manager' not in text
+    assert not keys(results) & SENSITIVE_KEYS
+
+
+def ask(scenario, question, *replies):
+    model = FakeClient(*replies)
+    with session(scenario['connection']) as db:
+        result = run_chat(db, model, question, max_tool_rounds=4, max_tool_result_chars=4000)
+    tool_results = [json.loads(m['content']) for m in model.calls[-1]['messages'] if m['role'] == 'tool']
+    return result, tool_results
+
+
+def answer(text):
+    return {'role': 'assistant', 'content': text}
+
+
+def test_sample_question_team_rank(scenario):
+    tid = scenario['ids'][CUP]
+    [row] = [r for r in call(scenario, 'get_standings', tournament_id=tid)['items'] if r['team'] == 'W48 Demo Bravo']
+    result, [tool] = ask(scenario, 'Đội W48 Demo Bravo đứng hạng mấy ở W48 Demo Cup?',
+                         {'tool_calls': [tool_call('get_standings', {'tournament_id': tid, 'team_name': 'bravo'})]},
+                         answer(f"W48 Demo Bravo hạng {row['rank']} ở giải #{tid}."))
+    assert tool['items'] == [row] and result.tools_used == ['get_standings']
+
+
+def test_sample_question_next_match(scenario):
+    result, [tool] = ask(scenario, 'Trận tiếp theo là trận nào?',
+                         {'tool_calls': [tool_call('list_matches', {'when': 'upcoming', 'limit': 1})]},
+                         answer('Trận tiếp theo lúc 19:00 ngày 11/01/2027.'))
+    assert tool[0]['scheduled_at'] == '2027-01-11 19:00' and result.tools_used == ['list_matches']
+
+
+def test_sample_question_champion_needs_search_then_detail(scenario):
+    tid = scenario['ids'][CUP]
+    result, tools = ask(
+        scenario, 'Đội nào vô địch W48 Demo Cup?',
+        {'tool_calls': [tool_call('search_tournaments', {'name': 'demo cup'})]},
+        {'tool_calls': [tool_call('get_tournament', {'tournament_id': tid}, 'call_2')]},
+        answer('Đội vô địch là ...'))
+    assert [t['tournament_id'] for t in tools[0]] == [tid]
+    assert tools[1]['champion'] == call(scenario, 'get_tournament', tournament_id=tid)['champion'] is not None
+    assert result.tools_used == ['search_tournaments', 'get_tournament']
+
+
+def test_sample_question_teams_left_in_bracket(scenario):
+    tid = scenario['ids'][OPEN]
+    result, [tool] = ask(scenario, 'W48 Demo Open còn những đội nào chưa bị loại?',
+                         {'tool_calls': [tool_call('get_bracket', {'tournament_id': tid})]},
+                         answer('Còn 3 đội.'))
+    standings = call(scenario, 'get_standings', tournament_id=tid)['items']
+    assert tool['remaining_teams'] == [r['team'] for r in standings if r['still_in_bracket']]
+    assert len(tool['remaining_teams']) == 3 and result.tools_used == ['get_bracket']
+
+
+def test_sample_question_out_of_scope_calls_no_tool(scenario):
+    model_reply = answer('Xin lỗi, mình chỉ tra cứu được giải đấu, nhánh đấu, lịch trận và đội trong hệ thống.')
+    result, tools = ask(scenario, 'Thời tiết Hà Nội mai thế nào?', model_reply)
+    assert tools == [] and result.tools_used == [] and result.answer == model_reply['content']

@@ -14,6 +14,7 @@ SYSTEM_PROMPT = (
     "Không bịa số liệu: nếu tool không trả về dữ liệu thì nói là không tìm thấy. "
     "Câu hỏi ngoài phạm vi này thì từ chối lịch sự trong một câu. "
     "Bạn không thể tạo, sửa hay xóa dữ liệu. "
+    "Giờ thi đấu trong kết quả tool là giờ Việt Nam (UTC+7). "
     "Trả lời ngắn gọn bằng tiếng Việt; khi nhắc tới giải thì ghi kèm mã giải dạng #<tournament_id>."
 )
 FALLBACK_ANSWER = "Xin lỗi, mình chưa trả lời được câu này. Bạn thử hỏi cụ thể hơn nhé."
