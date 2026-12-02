@@ -104,9 +104,12 @@ def _run_bracket(api: _Api, tid: int, stage_id: int, team_ids: list[int], result
         mid = node["match"]["match_id"]
         actor = "demo_referee" if referee_for_last and index == results - 1 else "demo_organizer"
         api("POST", f"/tournaments/{tid}/matches/{mid}/status", actor, {"status": "ONGOING"})
-        score = (2, 1) if index % 2 == 0 else (0, 2)
+        # BO3 with per-game scores (W49-05): 2-1 over three games, or a 0-2 sweep.
+        score, games = (((2, 1), [(13, 9), (10, 13), (13, 11)]) if index % 2 == 0
+                        else ((0, 2), [(8, 13), (11, 13)]))
         api("PUT", f"/tournaments/{tid}/matches/{mid}/result", actor,
-            {"score_team1": score[0], "score_team2": score[1]})
+            {"score_team1": score[0], "score_team2": score[1],
+             "games": [{"score_team1": a, "score_team2": b} for a, b in games]})
 
 
 def seed_demo_scenario(connection: Connection, password: str, today: date | None = None,

@@ -16,6 +16,7 @@ from routes.registrations import router as registration_router
 from routes.rosters import router as roster_router
 from routes.stages import router as stage_router
 from routes.brackets import router as bracket_router
+from routes.match_results import games_router as match_games_router
 from routes.match_results import router as match_result_router
 from routes.matches import router as match_router
 from routes.chat import router as chat_router
@@ -51,6 +52,7 @@ def create_app() -> FastAPI:
     app.include_router(stage_router)
     app.include_router(bracket_router)
     app.include_router(match_result_router)
+    app.include_router(match_games_router)
     app.include_router(match_router)
     app.include_router(referee_router)
     app.include_router(admin_dashboard_router)

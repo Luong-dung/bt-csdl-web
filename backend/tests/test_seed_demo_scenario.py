@@ -9,7 +9,7 @@ from sqlalchemy.pool import StaticPool
 from config.database import Base
 from modules.identity.models import AuditLog, RoleAssignment, User
 from modules.teams.models import Team
-from modules.tournaments.models import Match, Tournament, TournamentBracket, TournamentRegistration
+from modules.tournaments.models import Match, MatchGame, Tournament, TournamentBracket, TournamentRegistration
 from seed import seed_reference_data
 from seed_demo import run_seed, seed_demo_data
 from seed_demo_scenario import CUP, DRAFT, LEAGUE, OPEN, ScenarioError, seed_demo_scenario
@@ -60,6 +60,10 @@ def test_scenario_covers_every_tournament_state_through_the_api(connection):
             return db.scalar(select(func.count()).select_from(Match).where(
                 Match.tournament_id == tid, Match.status == state))
         assert (matches(cup, "COMPLETED"), matches(open_, "COMPLETED"), matches(open_, "PENDING")) == (3, 1, 2)
+        # W49-05: every played match was entered as BO3 with per-game scores (2-1, 0-2, 2-1 | 2-1).
+        assert db.scalar(select(func.count()).select_from(MatchGame)) == 11
+        assert db.scalar(select(func.count()).select_from(Match).where(
+            Match.status == "COMPLETED", ~Match.match_id.in_(select(MatchGame.match_id)))) == 0
         # Every bracket match has a schedule (set via PATCH while PENDING); Open's remaining ones are tomorrow.
         assert db.scalar(select(func.count()).select_from(Match).where(Match.scheduled_at.is_(None))) == 0
         assert db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.action == "MATCH_UPDATED")) == 6
