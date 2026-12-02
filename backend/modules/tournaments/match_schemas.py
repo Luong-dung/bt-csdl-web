@@ -43,7 +43,11 @@ class MatchRead(BaseModel):
     result: MatchResult | None
 
 
-class ResultInput(BaseModel):
+MAX_GAMES = 7  # BO7 is the longest supported series (ck_match_games_game_no)
+
+
+class GameInput(BaseModel):
+    """One game of the series, in play order; ``game_no`` is its position (1-based)."""
     model_config = ConfigDict(extra='forbid')
     score_team1: Score
     score_team2: Score
@@ -51,8 +55,48 @@ class ResultInput(BaseModel):
     @model_validator(mode='after')
     def no_draw(self):
         if self.score_team1 == self.score_team2:
-            raise ValueError('W45 không hỗ trợ hòa: hai tỉ số phải khác nhau')
+            raise ValueError('Một ván không thể hòa: hai điểm của ván phải khác nhau')
         return self
+
+
+class ResultInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    score_team1: Score
+    score_team2: Score
+    # W49-05: optional. Absent keeps the W45 contract (series score only).
+    games: list[GameInput] | None = Field(default=None, min_length=1, max_length=MAX_GAMES)
+
+    @model_validator(mode='after')
+    def no_draw(self):
+        if self.score_team1 == self.score_team2:
+            raise ValueError('W45 không hỗ trợ hòa: hai tỉ số phải khác nhau')
+        if self.games is not None:
+            validate_series(self.score_team1, self.score_team2, self.games)
+        return self
+
+
+def validate_series(score_team1: int, score_team2: int, games: list[GameInput]) -> None:
+    """Games must replay the series: BO(2w-1) where w = the winner's game wins (max BO7),
+    one row per game played, game wins equal the series score and the last game decides it."""
+    winner_wins = max(score_team1, score_team2)
+    if 2 * winner_wins - 1 > MAX_GAMES:
+        raise ValueError(f'Điểm từng ván chỉ hỗ trợ tối đa BO{MAX_GAMES} (đội thắng tối đa {(MAX_GAMES + 1) // 2} ván)')
+    if len(games) != score_team1 + score_team2:
+        raise ValueError('Số ván phải bằng tổng tỉ số trận (mỗi ván đã chơi một dòng)')
+    team1_wins = sum(game.score_team1 > game.score_team2 for game in games)
+    if (team1_wins, len(games) - team1_wins) != (score_team1, score_team2):
+        raise ValueError('Số ván thắng của mỗi đội phải khớp tỉ số trận')
+    last = games[-1]
+    if (last.score_team1 > last.score_team2) != (score_team1 > score_team2):
+        raise ValueError('Ván cuối phải do đội thắng trận thắng (trận kết thúc khi đủ số ván thắng)')
+
+
+class MatchGameRead(BaseModel):
+    match_id: int
+    game_no: int
+    score_team1: int
+    score_team2: int
+    winner_id: int
 
 
 def match_reads(db: Session, matches: list[Match]) -> list[MatchRead]:
