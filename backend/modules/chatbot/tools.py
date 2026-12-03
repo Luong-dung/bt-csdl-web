@@ -35,6 +35,8 @@ class ChatTool:
     arguments: type[BaseModel]
     handler: Callable[[Session, Any], Any]
     kind: Literal["read"] = "read"
+    # A list in the result that may be long: run_tool returns only the part that fits the budget.
+    page_key: str | None = None
 
     def schema(self) -> dict[str, Any]:
         parameters = self.arguments.model_json_schema()
@@ -96,14 +98,16 @@ def compact_match(read: MatchRead) -> dict[str, Any]:
 
 
 def standings_table(db: Session, tournament_id: int) -> tuple[str, list[dict[str, Any]]] | None:
-    """Public standings of the tournament's bracket (same source as GET .../bracket/standings), or None."""
+    """Public standings of the tournament's bracket (same source as GET .../bracket/standings), or None.
+    In a CANCELLED tournament unranked teams stay unranked but nobody is still competing."""
     bracket = get_bracket(db, tournament_id)
     if bracket is None:
         return None
     status, order, stats = bracket_standings(db, bracket)
     names = dict(db.execute(select(Team.team_id, Team.name).where(Team.team_id.in_(order))).all()) if order else {}
     return status, [{"team_id": tid, "team": names[tid], "rank": stats[tid]["rank"],
-                     "still_in_bracket": stats[tid]["rank"] is None, "wins": stats[tid]["wins"],
+                     "still_in_bracket": stats[tid]["rank"] is None and status != "CANCELLED",
+                     "wins": stats[tid]["wins"],
                      "losses": stats[tid]["losses"], "matches_played": stats[tid]["matches_played"]}
                     for tid in order]
 
@@ -111,6 +115,9 @@ def standings_table(db: Session, tournament_id: int) -> tuple[str, list[dict[str
 class TournamentArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tournament_id: int = Field(gt=0, le=INT_MAX, description="Mã giải (tournament_id), lấy từ search_tournaments")
+    offset: int = Field(default=0, ge=0, le=1000,
+                        description="Bỏ qua bao nhiêu phần tử đầu danh sách; dùng next_offset của lần gọi trước "
+                                    "để lấy phần tiếp theo")
 
 
 def get_tournament(db: Session, args: TournamentArgs) -> dict[str, Any]:
@@ -176,8 +183,8 @@ def get_bracket_tool(db: Session, args: BracketArgs) -> dict[str, Any]:
         query = query.where(BracketMatch.round_index == args.round)
     rows = db.execute(query).all()
     reads = match_reads(db, [match for *_, match in rows])
-    _, standings = standings_table(db, args.tournament_id)
-    return {"tournament_id": args.tournament_id, "team_count": bracket.team_count,
+    status, standings = standings_table(db, args.tournament_id)
+    return {"tournament_id": args.tournament_id, "status": status, "team_count": bracket.team_count,
             "round_count": bracket.round_count,
             "remaining_teams": [row["team"] for row in standings if row["still_in_bracket"]],
             "matches": [compact_match(read) | {"bracket_round": round_index, "position": position}
@@ -248,17 +255,22 @@ TOOLS: dict[str, ChatTool] = {tool.name: tool for tool in [
              SearchTournamentsArgs, search_tournaments),
     ChatTool("get_tournament",
              "Chi tiết một giải: trạng thái, game, khu vực, ngày, mô tả, các vòng, danh sách đội đã được duyệt, "
-             "có nhánh đấu chưa và đội vô địch (champion, chỉ có khi đã đá xong chung kết).",
-             TournamentArgs, get_tournament),
+             "có nhánh đấu chưa và đội vô địch (champion, chỉ có khi đã đá xong chung kết). "
+             "Danh sách đội dài được chia phần: next_offset khác null là còn đội, gọi lại với offset đó.",
+             TournamentArgs, get_tournament, page_key="approved_teams"),
     ChatTool("get_standings",
              "Bảng xếp hạng của giải theo nhánh đấu: hạng (rank), số trận/thắng/thua của từng đội. "
              "rank null và still_in_bracket true nghĩa là đội chưa bị loại. status FINAL là đã chốt, "
-             "PROVISIONAL là đang đá. Dùng team_name để hỏi hạng của một đội.",
-             StandingsArgs, get_standings),
+             "PROVISIONAL là đang đá, CANCELLED là giải đã hủy (không còn đội nào thi đấu). "
+             "Dùng team_name để hỏi hạng của một đội. Bảng dài được chia phần: next_offset khác null là còn dòng, "
+             "gọi lại với offset đó.",
+             StandingsArgs, get_standings, page_key="items"),
     ChatTool("get_bracket",
              "Nhánh đấu loại trực tiếp của giải: các trận theo vòng (bracket_round, position), hai đội, "
-             "tỉ số, đội thắng, giờ thi đấu (giờ Việt Nam) và remaining_teams là các đội còn lại chưa bị loại.",
-             BracketArgs, get_bracket_tool),
+             "tỉ số, đội thắng, giờ thi đấu (giờ Việt Nam), status như get_standings và remaining_teams là các "
+             "đội còn đang tranh giải (rỗng khi giải đã hủy). Nhánh lớn được chia phần: next_offset khác null là "
+             "còn trận, gọi lại với offset đó hoặc lọc theo round.",
+             BracketArgs, get_bracket_tool, page_key="matches"),
     ChatTool("list_matches",
              "Lịch trận hoặc kết quả gần đây, lọc theo giải và/hoặc tên đội. when=upcoming cho trận sắp tới "
              "(trận tiếp theo là phần tử đầu tiên), when=recent cho kết quả mới nhất. Giờ theo giờ Việt Nam.",
@@ -274,8 +286,35 @@ def tool_schemas() -> list[dict[str, Any]]:
     return [tool.schema() for tool in TOOLS.values()]
 
 
-def run_tool(db: Session, name: str, raw_arguments: Any) -> str:
-    """Run one tool call and return its JSON result; every failure becomes an error the model reads."""
+TOO_LONG = json.dumps({"error": "Kết quả quá dài. Hãy gọi lại với bộ lọc hẹp hơn (round, team_name) "
+                                "hoặc limit nhỏ hơn."}, ensure_ascii=False)
+
+
+def dumps(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def fit_page(result: dict[str, Any], key: str, offset: int, max_chars: int) -> dict[str, Any] | None:
+    """Keep as many items of ``result[key]`` from ``offset`` as fit in ``max_chars`` of JSON, with
+    total/offset/next_offset so the model can ask for the rest. None when not even one item fits."""
+    items = result[key]
+    start = min(offset, len(items))
+    page = result | {key: [], "total": len(items), "offset": start, "next_offset": None}
+    size = len(dumps(page)) + len(str(len(items)))  # room for next_offset digits instead of null
+    end = start
+    for item in items[start:]:
+        size += len(dumps(item)) + (2 if end > start else 0)
+        if size > max_chars:
+            break
+        end += 1
+    if end == start < len(items):
+        return None
+    return page | {key: items[start:end], "next_offset": end if end < len(items) else None}
+
+
+def run_tool(db: Session, name: str, raw_arguments: Any, max_chars: int = 4000) -> str:
+    """Run one tool call and return its JSON result; every failure becomes an error the model reads.
+    A paged list is cut to whole items within ``max_chars``, so the JSON always stays valid."""
     tool = TOOLS.get(name)
     if tool is None:
         return json.dumps({"error": f"Không có tool tên {name!r}."}, ensure_ascii=False)
@@ -293,4 +332,8 @@ def run_tool(db: Session, name: str, raw_arguments: Any) -> str:
         db.rollback()
         logger.exception("Chat tool %s failed", name)
         return json.dumps({"error": "Không đọc được dữ liệu, thử lại sau."}, ensure_ascii=False)
-    return json.dumps(result, ensure_ascii=False, default=str)
+    if tool.page_key and isinstance(result, dict) and isinstance(result.get(tool.page_key), list):
+        result = fit_page(result, tool.page_key, parsed.offset, max_chars)
+        if result is None:
+            return TOO_LONG
+    return dumps(result)
