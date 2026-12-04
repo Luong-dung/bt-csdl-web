@@ -35,8 +35,9 @@ class ChatTool:
     arguments: type[BaseModel]
     handler: Callable[[Session, Any], Any]
     kind: Literal["read"] = "read"
-    # A list in the result that may be long: run_tool returns only the part that fits the budget.
-    page_key: str | None = None
+    # Lists in the result that may be long (at most one per result): run_tool returns only the
+    # part that fits the budget.
+    page_keys: tuple[str, ...] = ()
 
     def schema(self) -> dict[str, Any]:
         parameters = self.arguments.model_json_schema()
@@ -74,6 +75,13 @@ INT_MAX = 2147483647
 
 def vn_time(value: datetime | None) -> str | None:
     return as_utc(value).astimezone(VN).strftime("%Y-%m-%d %H:%M") if value else None
+
+
+DESCRIPTION_CHARS = 500  # description is TEXT (no limit); keep the fixed part of a page small
+
+
+def short(text: str | None, limit: int) -> str | None:
+    return text if text is None or len(text) <= limit else text[:limit].rstrip() + "…"
 
 
 def not_found(tournament_id: int) -> dict[str, str]:
@@ -141,7 +149,7 @@ def get_tournament(db: Session, args: TournamentArgs) -> dict[str, Any]:
             "format": tournament.format, "game": game.name if game else None, "area": area.name if area else None,
             "start_date": tournament.start_date.isoformat(),
             "end_date": tournament.end_date.isoformat() if tournament.end_date else None,
-            "description": tournament.description, "stages": list(stages),
+            "description": short(tournament.description, DESCRIPTION_CHARS), "stages": list(stages),
             "approved_teams": [{"team_id": tid, "name": name} for tid, name in teams],
             "has_bracket": standings is not None, "standings_status": standings[0] if standings else None,
             "champion": champion}
@@ -166,7 +174,11 @@ def get_standings(db: Session, args: StandingsArgs) -> dict[str, Any]:
 
 
 class BracketArgs(TournamentArgs):
-    round: int | None = Field(default=None, ge=1, le=6, description="Chỉ lấy một vòng (1 = vòng đầu)")
+    part: Literal["matches", "remaining_teams"] = Field(
+        default="matches", description="matches: các trận của nhánh; remaining_teams: tên các đội còn đang "
+                                       "tranh giải. Hai danh sách lấy riêng, mỗi danh sách có thể chia phần")
+    round: int | None = Field(default=None, ge=1, le=6,
+                              description="Chỉ lấy trận của một vòng (1 = vòng đầu), dùng với part=matches")
 
 
 def get_bracket_tool(db: Session, args: BracketArgs) -> dict[str, Any]:
@@ -175,6 +187,12 @@ def get_bracket_tool(db: Session, args: BracketArgs) -> dict[str, Any]:
     bracket = get_bracket(db, args.tournament_id)
     if bracket is None:
         return {"error": f"Giải #{args.tournament_id} chưa có nhánh đấu."}
+    status, standings = standings_table(db, args.tournament_id)
+    remaining = [row["team"] for row in standings if row["still_in_bracket"]]
+    result = {"tournament_id": args.tournament_id, "status": status, "team_count": bracket.team_count,
+              "round_count": bracket.round_count, "remaining_team_count": len(remaining)}
+    if args.part == "remaining_teams":
+        return result | {"remaining_teams": remaining}
     query = (select(BracketMatch.round_index, BracketMatch.position, Match)
              .join(Match, Match.match_id == BracketMatch.match_id)
              .where(BracketMatch.bracket_id == bracket.bracket_id)
@@ -183,12 +201,8 @@ def get_bracket_tool(db: Session, args: BracketArgs) -> dict[str, Any]:
         query = query.where(BracketMatch.round_index == args.round)
     rows = db.execute(query).all()
     reads = match_reads(db, [match for *_, match in rows])
-    status, standings = standings_table(db, args.tournament_id)
-    return {"tournament_id": args.tournament_id, "status": status, "team_count": bracket.team_count,
-            "round_count": bracket.round_count,
-            "remaining_teams": [row["team"] for row in standings if row["still_in_bracket"]],
-            "matches": [compact_match(read) | {"bracket_round": round_index, "position": position}
-                        for (round_index, position, _), read in zip(rows, reads)]}
+    return result | {"matches": [compact_match(read) | {"bracket_round": round_index, "position": position}
+                                 for (round_index, position, _), read in zip(rows, reads)]}
 
 
 class MatchesArgs(BaseModel):
@@ -257,20 +271,21 @@ TOOLS: dict[str, ChatTool] = {tool.name: tool for tool in [
              "Chi tiết một giải: trạng thái, game, khu vực, ngày, mô tả, các vòng, danh sách đội đã được duyệt, "
              "có nhánh đấu chưa và đội vô địch (champion, chỉ có khi đã đá xong chung kết). "
              "Danh sách đội dài được chia phần: next_offset khác null là còn đội, gọi lại với offset đó.",
-             TournamentArgs, get_tournament, page_key="approved_teams"),
+             TournamentArgs, get_tournament, page_keys=("approved_teams",)),
     ChatTool("get_standings",
              "Bảng xếp hạng của giải theo nhánh đấu: hạng (rank), số trận/thắng/thua của từng đội. "
              "rank null và still_in_bracket true nghĩa là đội chưa bị loại. status FINAL là đã chốt, "
              "PROVISIONAL là đang đá, CANCELLED là giải đã hủy (không còn đội nào thi đấu). "
              "Dùng team_name để hỏi hạng của một đội. Bảng dài được chia phần: next_offset khác null là còn dòng, "
              "gọi lại với offset đó.",
-             StandingsArgs, get_standings, page_key="items"),
+             StandingsArgs, get_standings, page_keys=("items",)),
     ChatTool("get_bracket",
-             "Nhánh đấu loại trực tiếp của giải: các trận theo vòng (bracket_round, position), hai đội, "
-             "tỉ số, đội thắng, giờ thi đấu (giờ Việt Nam), status như get_standings và remaining_teams là các "
-             "đội còn đang tranh giải (rỗng khi giải đã hủy). Nhánh lớn được chia phần: next_offset khác null là "
-             "còn trận, gọi lại với offset đó hoặc lọc theo round.",
-             BracketArgs, get_bracket_tool, page_key="matches"),
+             "Nhánh đấu loại trực tiếp của giải, status như get_standings và remaining_team_count là số đội "
+             "còn đang tranh giải (0 khi giải đã hủy). part=matches (mặc định): các trận theo vòng "
+             "(bracket_round, position), hai đội, tỉ số, đội thắng, giờ thi đấu (giờ Việt Nam). "
+             "part=remaining_teams: tên các đội còn đang tranh giải. Danh sách dài được chia phần: next_offset "
+             "khác null là còn, gọi lại với offset đó (với trận có thể lọc thêm theo round).",
+             BracketArgs, get_bracket_tool, page_keys=("matches", "remaining_teams")),
     ChatTool("list_matches",
              "Lịch trận hoặc kết quả gần đây, lọc theo giải và/hoặc tên đội. when=upcoming cho trận sắp tới "
              "(trận tiếp theo là phần tử đầu tiên), when=recent cho kết quả mới nhất. Giờ theo giờ Việt Nam.",
@@ -332,8 +347,10 @@ def run_tool(db: Session, name: str, raw_arguments: Any, max_chars: int = 4000) 
         db.rollback()
         logger.exception("Chat tool %s failed", name)
         return json.dumps({"error": "Không đọc được dữ liệu, thử lại sau."}, ensure_ascii=False)
-    if tool.page_key and isinstance(result, dict) and isinstance(result.get(tool.page_key), list):
-        result = fit_page(result, tool.page_key, parsed.offset, max_chars)
+    key = next((key for key in tool.page_keys if isinstance(result, dict) and isinstance(result.get(key), list)),
+               None)
+    if key is not None:
+        result = fit_page(result, key, parsed.offset, max_chars)
         if result is None:
             return TOO_LONG
     return dumps(result)

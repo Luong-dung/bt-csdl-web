@@ -15,6 +15,7 @@ from config.database import get_db
 from main import create_app
 from modules.chatbot.service import run_chat
 from modules.chatbot.tools import TOO_LONG, TOOLS, fit_page, run_tool
+from modules.teams.models import Team
 from modules.tournaments.models import Tournament
 from seed_demo_scenario import CUP, DRAFT, LEAGUE, OPEN
 from test_bracket_foundation import bracket_case  # noqa: F401  (fixture)
@@ -93,7 +94,9 @@ def test_standings_and_bracket_match_the_public_api(scenario, name):
         assert ('score' in mine) == (result is not None)
         if result:
             assert mine['score'] == f"{result['score_team1']}-{result['score_team2']}"
-    assert tool['remaining_teams'] == [i['team']['name'] for i in public['items'] if i['rank'] is None]
+    remaining = call(scenario, 'get_bracket', tournament_id=tid, part='remaining_teams')
+    assert remaining['remaining_teams'] == [i['team']['name'] for i in public['items'] if i['rank'] is None]
+    assert tool['remaining_team_count'] == len(remaining['remaining_teams'])
     assert len(call(scenario, 'get_bracket', tournament_id=tid, round=1)['matches']) == 2
 
 
@@ -117,7 +120,7 @@ def test_champion_only_after_the_final(scenario):
     assert final['winner'] == cup['champion']
     open_ = call(scenario, 'get_tournament', tournament_id=scenario['ids'][OPEN])
     assert open_['standings_status'] == 'PROVISIONAL' and open_['champion'] is None
-    assert len(call(scenario, 'get_bracket', tournament_id=scenario['ids'][OPEN])['remaining_teams']) == 3
+    assert call(scenario, 'get_bracket', tournament_id=scenario['ids'][OPEN])['remaining_team_count'] == 3
 
 
 def test_upcoming_and_recent_matches(scenario):
@@ -217,7 +220,8 @@ def test_sample_question_champion_needs_search_then_detail(scenario):
 def test_sample_question_teams_left_in_bracket(scenario):
     tid = scenario['ids'][OPEN]
     result, [tool] = ask(scenario, 'W48 Demo Open còn những đội nào chưa bị loại?',
-                         {'tool_calls': [tool_call('get_bracket', {'tournament_id': tid})]},
+                         {'tool_calls': [tool_call('get_bracket', {'tournament_id': tid,
+                                                                   'part': 'remaining_teams'})]},
                          answer('Còn 3 đội.'))
     standings = call(scenario, 'get_standings', tournament_id=tid)['items']
     assert tool['remaining_teams'] == [r['team'] for r in standings if r['still_in_bracket']]
@@ -239,9 +243,9 @@ def test_cancelled_bracket_has_no_team_still_competing(scenario):
         db.commit()
     public = api(scenario, f'/tournaments/{tid}/bracket/standings')
     standings = call(scenario, 'get_standings', tournament_id=tid)
-    bracket = call(scenario, 'get_bracket', tournament_id=tid)
+    bracket = call(scenario, 'get_bracket', tournament_id=tid, part='remaining_teams')
     assert public['status'] == standings['status'] == bracket['status'] == 'CANCELLED'
-    assert bracket['remaining_teams'] == [] and not any(r['still_in_bracket'] for r in standings['items'])
+    assert bracket['remaining_teams'] == [] and bracket['remaining_team_count'] == 0 and not any(r['still_in_bracket'] for r in standings['items'])
     # Ranks already decided stay; teams never knocked out keep rank null (as the public table).
     assert [(r['team'], r['rank']) for r in standings['items']] == [(r['team'], r['rank']) for r in before]
     assert call(scenario, 'get_tournament', tournament_id=tid)['champion'] is None
@@ -259,47 +263,65 @@ def test_fit_page_keeps_whole_items_within_the_budget():
     assert fit_page(result, 'items', 0, 40) is None
 
 
-def test_sixty_four_team_bracket_is_paged_as_valid_json(access, session_factory, bracket_case):  # noqa: F811
-    """Review DUNG P1: a 64-team bracket (63 matches, ~12k chars) used to be cut mid-JSON at 4000 chars."""
+@pytest.fixture
+def big_bracket(access, session_factory, bracket_case):  # noqa: F811
+    """64 teams whose names have 80 characters (the API allows 100) and a long description:
+    the largest results the bracket, standings and team lists can give."""
     client, headers, _, teams, roles = access
     ids, created = build(client, headers, session_factory, bracket_case, roles, teams, 64)
-    tid, budget = ids['tid'], 4000
-    full = FakeClient({'tool_calls': [tool_call('get_bracket', {'tournament_id': tid}),
-                                      tool_call('get_bracket', {'tournament_id': tid, 'round': 1}, 'call_2')]},
-                      answer('...'))
+    team_ids = [created['matches'][i]['match'][side]['team_id'] for i in range(32) for side in ('team1', 'team2')]
+    with session_factory.begin() as db:
+        for index, team in enumerate(db.scalars(select(Team).where(Team.team_id.in_(team_ids)))):
+            team.name = f'Đội thi đấu số {index:02d} '.ljust(80, 'x')
+        db.get(Tournament, ids['tid']).description = 'Mô tả rất dài. ' * 400
+    return ids['tid'], [node['match']['match_id'] for node in created['matches']]
+
+
+def follow(db, tool, key, budget, **arguments):
+    """Every page of a paged list, following next_offset; each page must fit the budget."""
+    items, offset, pages = [], 0, 0
+    while offset is not None:
+        reply = run_tool(db, tool, arguments | {'offset': offset}, budget)
+        assert len(reply) <= budget and reply != TOO_LONG
+        page = json.loads(reply)
+        items, offset, pages = items + page[key], page['next_offset'], pages + 1
+        assert page['total'] >= len(items)
+    assert page['total'] == len(items)
+    return items, pages
+
+
+def test_sixty_four_team_bracket_is_paged_as_valid_json(big_bracket, session_factory):  # noqa: F811
+    """Review DUNG P1: a 64-team bracket (63 matches, ~12k chars) used to be cut mid-JSON at 4000 chars;
+    then 64 long team names in every page left no room for matches. Both lists are now fetched apart."""
+    tid, match_ids = big_bracket
+    budget = 4000
+    model = FakeClient({'tool_calls': [
+        tool_call('get_bracket', {'tournament_id': tid}),
+        tool_call('get_bracket', {'tournament_id': tid, 'round': 1}, 'call_2'),
+        tool_call('get_bracket', {'tournament_id': tid, 'part': 'remaining_teams'}, 'call_3')]}, answer('...'))
     with session_factory() as db:
-        result = run_chat(db, full, 'Nhánh đấu thế nào?', max_tool_rounds=4, max_tool_result_chars=budget)
-    replies = [m['content'] for m in full.calls[-1]['messages'] if m['role'] == 'tool']
-    assert result.tools_used == ['get_bracket', 'get_bracket'] and TOO_LONG not in replies
-    for reply, total in zip(replies, (63, 32)):
+        result = run_chat(db, model, 'Nhánh đấu thế nào?', max_tool_rounds=4, max_tool_result_chars=budget)
+    replies = [m['content'] for m in model.calls[-1]['messages'] if m['role'] == 'tool']
+    assert result.tools_used == ['get_bracket'] * 3 and TOO_LONG not in replies
+    for reply, key, total in zip(replies, ('matches', 'matches', 'remaining_teams'), (63, 32, 64)):
         assert len(reply) <= budget
         page = json.loads(reply)
-        assert page['total'] == total and page['offset'] == 0 and 0 < page['next_offset'] < total
-        assert len(page['matches']) == page['next_offset'] and len(page['remaining_teams']) == 64
-
-    # Following next_offset returns every match exactly once, in bracket order.
-    seen, offset = [], 0
+        assert page['remaining_team_count'] == 64 and page['total'] == total and page['offset'] == 0
+        assert 0 < len(page[key]) == page['next_offset'] < total
     with session_factory() as db:
-        while offset is not None:
-            reply = run_tool(db, 'get_bracket', {'tournament_id': tid, 'offset': offset}, budget)
-            assert len(reply) <= budget
-            page = json.loads(reply)
-            seen += [m['match_id'] for m in page['matches']]
-            offset = page['next_offset']
-    assert seen == [node['match']['match_id'] for node in created['matches']]
+        matches, _ = follow(db, 'get_bracket', 'matches', budget, tournament_id=tid)
+        first_round, _ = follow(db, 'get_bracket', 'matches', budget, tournament_id=tid, round=1)
+        remaining, _ = follow(db, 'get_bracket', 'remaining_teams', budget, tournament_id=tid, part='remaining_teams')
+    assert [m['match_id'] for m in matches] == match_ids and [m['match_id'] for m in first_round] == match_ids[:32]
+    assert len(set(remaining)) == 64 and all(len(name) == 80 for name in remaining)
 
 
-def test_sixty_four_team_standings_and_teams_are_paged(access, session_factory, bracket_case):  # noqa: F811
-    client, headers, _, teams, roles = access
-    ids, _ = build(client, headers, session_factory, bracket_case, roles, teams, 64)
+def test_sixty_four_team_standings_and_teams_are_paged(big_bracket, session_factory):  # noqa: F811
+    tid, _ = big_bracket
     with session_factory() as db:
-        for name, key in (('get_standings', 'items'), ('get_tournament', 'approved_teams')):
-            rows, offset, pages = [], 0, 0
-            while offset is not None:
-                reply = run_tool(db, name, {'tournament_id': ids['tid'], 'offset': offset}, 2000)
-                assert len(reply) <= 2000
-                page = json.loads(reply)
-                rows, offset, pages = rows + page[key], page['next_offset'], pages + 1
-            assert page['total'] == len(rows) == len({r['team_id'] for r in rows}) and pages > 1
-            if key == 'items':
-                assert len(rows) == 64
+        rows, pages = follow(db, 'get_standings', 'items', 4000, tournament_id=tid)
+        assert len(rows) == len({r['team_id'] for r in rows}) == 64 and pages > 1
+        teams, pages = follow(db, 'get_tournament', 'approved_teams', 4000, tournament_id=tid)
+        assert len(teams) == len({t['team_id'] for t in teams}) >= 64 and pages > 1
+        detail = json.loads(run_tool(db, 'get_tournament', {'tournament_id': tid}, 4000))
+    assert len(detail['description']) == 501 and detail['description'].endswith('…')
