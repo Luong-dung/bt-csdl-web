@@ -128,7 +128,13 @@ class TournamentArgs(BaseModel):
                                     "để lấy phần tiếp theo")
 
 
-def get_tournament(db: Session, args: TournamentArgs) -> dict[str, Any]:
+class TournamentDetailArgs(TournamentArgs):
+    part: Literal["teams", "stages"] = Field(
+        default="teams", description="teams: danh sách đội đã được duyệt; stages: tên các vòng đấu. "
+                                     "Thông tin chung của giải có ở cả hai, mỗi danh sách có thể chia phần")
+
+
+def get_tournament(db: Session, args: TournamentDetailArgs) -> dict[str, Any]:
     tournament = db.get(Tournament, args.tournament_id)
     if tournament is None:
         return not_found(args.tournament_id)
@@ -141,6 +147,10 @@ def get_tournament(db: Session, args: TournamentArgs) -> dict[str, Any]:
                        .order_by(Team.name, Team.team_id)).all()
     stages = db.scalars(select(Stage.name).where(Stage.tournament_id == tournament.tournament_id)
                         .order_by(Stage.sequence_order, Stage.stage_id)).all()
+    # Only one list per call (review DUNG): with both in every page, 50 long stage names or many
+    # long team names left no room for the tournament itself.
+    listed = ({"stages": list(stages)} if args.part == "stages"
+              else {"approved_teams": [{"team_id": tid, "name": name} for tid, name in teams]})
     standings = standings_table(db, tournament.tournament_id)
     champion = None
     if standings and standings[0] == "FINAL":
@@ -149,10 +159,10 @@ def get_tournament(db: Session, args: TournamentArgs) -> dict[str, Any]:
             "format": tournament.format, "game": game.name if game else None, "area": area.name if area else None,
             "start_date": tournament.start_date.isoformat(),
             "end_date": tournament.end_date.isoformat() if tournament.end_date else None,
-            "description": short(tournament.description, DESCRIPTION_CHARS), "stages": list(stages),
-            "approved_teams": [{"team_id": tid, "name": name} for tid, name in teams],
+            "description": short(tournament.description, DESCRIPTION_CHARS),
+            "stage_count": len(stages), "approved_team_count": len(teams),
             "has_bracket": standings is not None, "standings_status": standings[0] if standings else None,
-            "champion": champion}
+            "champion": champion} | listed
 
 
 class StandingsArgs(TournamentArgs):
@@ -268,10 +278,11 @@ TOOLS: dict[str, ChatTool] = {tool.name: tool for tool in [
              "tên, trạng thái, thể thức, game và ngày bắt đầu/kết thúc.",
              SearchTournamentsArgs, search_tournaments),
     ChatTool("get_tournament",
-             "Chi tiết một giải: trạng thái, game, khu vực, ngày, mô tả, các vòng, danh sách đội đã được duyệt, "
-             "có nhánh đấu chưa và đội vô địch (champion, chỉ có khi đã đá xong chung kết). "
-             "Danh sách đội dài được chia phần: next_offset khác null là còn đội, gọi lại với offset đó.",
-             TournamentArgs, get_tournament, page_keys=("approved_teams",)),
+             "Chi tiết một giải: trạng thái, game, khu vực, ngày, mô tả, số vòng (stage_count), số đội đã được "
+             "duyệt (approved_team_count), có nhánh đấu chưa và đội vô địch (champion, chỉ có khi đã đá xong "
+             "chung kết). part=teams (mặc định): danh sách đội đã được duyệt; part=stages: tên các vòng đấu. "
+             "Danh sách dài được chia phần: next_offset khác null là còn, gọi lại với offset đó.",
+             TournamentDetailArgs, get_tournament, page_keys=("approved_teams", "stages")),
     ChatTool("get_standings",
              "Bảng xếp hạng của giải theo nhánh đấu: hạng (rank), số trận/thắng/thua của từng đội. "
              "rank null và still_in_bracket true nghĩa là đội chưa bị loại. status FINAL là đã chốt, "

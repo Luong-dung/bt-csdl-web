@@ -325,3 +325,36 @@ def test_sixty_four_team_standings_and_teams_are_paged(big_bracket, session_fact
         assert len(teams) == len({t['team_id'] for t in teams}) >= 64 and pages > 1
         detail = json.loads(run_tool(db, 'get_tournament', {'tournament_id': tid}, 4000))
     assert len(detail['description']) == 501 and detail['description'].endswith('…')
+
+
+def test_many_long_stages_keep_tournament_detail(access, big_bracket, session_factory):  # noqa: F811
+    """Review DUNG P2: 50 stages with 80-character names, created through the public API, used to sit
+    in every page of get_tournament, which then gave TOO_LONG at every offset and lost the tournament
+    itself. Teams and stages are now fetched apart, each paged, with counts in every page."""
+    client, headers, *_ = access
+    tid, _ = big_bracket
+    names = [f'Vòng đấu số {i:02d} '.ljust(80, 'x') for i in range(50)]
+    for i, name in enumerate(names):
+        response = client.post(f'/api/v1/tournaments/{tid}/stages', headers=headers('organizer'),
+                               json={'name': name, 'sequence_order': 100 + i})
+        assert response.status_code == 201, response.text
+    public = client.get(f'/api/v1/tournaments/{tid}').json()
+    budget = 4000
+    model = FakeClient({'tool_calls': [
+        tool_call('get_tournament', {'tournament_id': tid}),
+        tool_call('get_tournament', {'tournament_id': tid, 'part': 'stages'}, 'call_2'),
+        tool_call('get_tournament', {'tournament_id': tid, 'part': 'stages', 'offset': 20}, 'call_3')]},
+        answer('...'))
+    with session_factory() as db:
+        result = run_chat(db, model, 'Giải này có những vòng nào?', max_tool_rounds=4,
+                          max_tool_result_chars=budget)
+    replies = [m['content'] for m in model.calls[-1]['messages'] if m['role'] == 'tool']
+    assert result.tools_used == ['get_tournament'] * 3 and TOO_LONG not in replies
+    for reply in replies:
+        page = json.loads(reply)
+        assert len(reply) <= budget and (page['name'], page['status']) == (public['name'], public['status'])
+        assert page['stage_count'] >= 50 and page['approved_team_count'] >= 64
+    assert 'stages' not in json.loads(replies[0]) and json.loads(replies[2])['offset'] == 20
+    with session_factory() as db:
+        stages, pages = follow(db, 'get_tournament', 'stages', budget, tournament_id=tid, part='stages')
+    assert stages[-50:] == names and pages > 1
