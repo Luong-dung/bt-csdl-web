@@ -20,7 +20,7 @@ from core.audit import record_audit
 from core.brackets import (PREVIEW_TTL_SECONDS, bracket_plan, ensure_bracket_input, get_bracket,
                            issue_preview_token, lock_bracket_context, verify_preview_token)
 from core.matches import as_utc
-from core.standings import bracket_result_rows, derive_standings, standing_order, stored_standings
+from core.standings import bracket_standings
 from core.tournaments import get_tournament_or_404
 from core.validation import INT_MAX, ResourceId
 from middleware.auth import can_manage_tournament, get_current_user
@@ -163,13 +163,7 @@ def read_bracket_standings(tournament_id: ResourceId, response: Response, db: Se
     try:
         bracket = bracket_or_404(db, tournament_id)
         # W48-04: a COMPLETED tournament is frozen, so its table is the snapshot written at completion.
-        stored = (stored_standings(db, bracket)
-                  if db.get(Tournament, tournament_id).status == 'COMPLETED' else None)
-        if stored is not None:
-            status, stats = 'FINAL', stored
-        else:
-            status, stats = derive_standings(bracket, bracket_result_rows(db, bracket))
-        ranked = standing_order(bracket, stats)
+        status, ranked, stats = bracket_standings(db, bracket)
         page = ranked[offset:offset+limit]
         names = dict(db.execute(select(Team.team_id, Team.name).where(Team.team_id.in_(page))).all()) if page else {}
         response.headers['X-Total-Count'] = str(len(ranked))
