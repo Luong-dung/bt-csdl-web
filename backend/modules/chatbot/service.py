@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from modules.chatbot.client import ChatClient
-from modules.chatbot.tools import run_tool, tool_schemas
+from modules.chatbot.tools import TOO_LONG, run_tool, tool_schemas
 
 SYSTEM_PROMPT = (
     "Bạn là trợ lý tra cứu của hệ thống quản lý giải đấu esports. Chỉ trả lời về giải đấu, nhánh đấu, "
@@ -14,6 +14,7 @@ SYSTEM_PROMPT = (
     "Không bịa số liệu: nếu tool không trả về dữ liệu thì nói là không tìm thấy. "
     "Câu hỏi ngoài phạm vi này thì từ chối lịch sự trong một câu. "
     "Bạn không thể tạo, sửa hay xóa dữ liệu. "
+    "Giờ thi đấu trong kết quả tool là giờ Việt Nam (UTC+7). "
     "Trả lời ngắn gọn bằng tiếng Việt; khi nhắc tới giải thì ghi kèm mã giải dạng #<tournament_id>."
 )
 FALLBACK_ANSWER = "Xin lỗi, mình chưa trả lời được câu này. Bạn thử hỏi cụ thể hơn nhé."
@@ -50,10 +51,11 @@ def run_chat(db: Session, client: ChatClient, question: str, max_tool_rounds: in
             function = call.get("function") or {}
             name = str(function.get("name") or "")
             # Every tool_call id needs a reply; calls past the per-round cap get an error instead of running.
-            result = (run_tool(db, name, function.get("arguments")) if index < MAX_CALLS_PER_ROUND
-                      else '{"error": "Quá nhiều lần gọi tool trong một lượt."}')
+            result = (run_tool(db, name, function.get("arguments"), max_tool_result_chars)
+                      if index < MAX_CALLS_PER_ROUND else '{"error": "Quá nhiều lần gọi tool trong một lượt."}')
             if len(result) > max_tool_result_chars:
-                result = result[:max_tool_result_chars] + "…(đã cắt bớt)"
+                # Never cut JSON mid-record: the model would read a broken, silently incomplete result.
+                result = TOO_LONG
             if index < MAX_CALLS_PER_ROUND:
                 used.append(name)
             messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": result})

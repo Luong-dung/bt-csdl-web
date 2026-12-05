@@ -26,7 +26,7 @@ from modules.chatbot.client import OpenAICompatibleClient
 from modules.chatbot.models import ChatMessage
 from modules.chatbot.rate_limit import RateLimiter
 from modules.chatbot.service import FALLBACK_ANSWER, SYSTEM_PROMPT, TOO_MANY_ROUNDS, clean_answer
-from modules.chatbot.tools import TOOLS, run_tool, tool_schemas
+from modules.chatbot.tools import TOO_LONG, TOOLS, run_tool, tool_schemas
 from modules.identity.models import AuditLog, Role, RoleAssignment, User
 from modules.teams.models import Team
 from modules.tournaments.models import Match, Tournament, TournamentRegistration, TournamentRoster
@@ -413,7 +413,7 @@ def test_rate_limit_blocks_excess_requests_with_429_and_isolates_clients(session
     assert len(fake.calls) == 3
 
 
-def test_tool_round_cap_and_result_truncation_protect_resources(session_factory, sensitive_world, monkeypatch):  # noqa: F811
+def test_tool_round_cap_and_oversize_result_protect_resources(session_factory, sensitive_world, monkeypatch):  # noqa: F811
     monkeypatch.setattr(get_settings(), "CHAT_MAX_TOOL_ROUNDS", 1)
     monkeypatch.setattr(get_settings(), "CHAT_MAX_TOOL_RESULT_CHARS", 40)
     loop_reply = {"content": "", "tool_calls": [tool_call("search_tournaments", {"limit": 5})]}
@@ -423,9 +423,9 @@ def test_tool_round_cap_and_result_truncation_protect_resources(session_factory,
     res = client.post("/api/v1/chat", json={"question": "Tra cứu lặp vô hạn"})
     assert res.status_code == 200
     assert res.json()["answer"] == TOO_MANY_ROUNDS
-    # Tool result sent back to model was truncated
+    # The model receives a JSON error when the result exceeds the budget.
     tool_msg = next(m for m in fake.calls[1]["messages"] if m["role"] == "tool")
-    assert tool_msg["content"].endswith("…(đã cắt bớt)")
+    assert tool_msg["content"] == TOO_LONG
 
 
 # ------------------------------------------------------------------------------
