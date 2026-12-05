@@ -418,7 +418,7 @@ export function ChatWidget({ apiBase, onOpenTournament }: ChatWidgetProps) {
         >
           <div className="chat-panel-header">
             <div className="chat-panel-title-wrap">
-              <strong className="chat-panel-title">Trợ lý Khoga Arena</strong>
+              <strong className="chat-panel-title">Trợ lý Nexus Arena</strong>
             </div>
             <div className="chat-panel-header-actions">
               <button
@@ -568,7 +568,7 @@ export function ChatWidget({ apiBase, onOpenTournament }: ChatWidgetProps) {
 
                 <div className="chat-bubble-row is-assistant">
                   <div className="chat-bubble is-assistant chat-welcome-bubble">
-                    Chào bạn, Trợ lý Khoga Arena sẵn sàng hỗ trợ tra cứu thông tin giải
+                    Chào bạn, Trợ lý Nexus Arena sẵn sàng hỗ trợ tra cứu thông tin giải
                     đấu công khai. Bạn có thể chọn nhanh gợi ý bên dưới hoặc nhập câu
                     hỏi về lịch thi đấu, nhánh đấu (bracket) và đội tuyển nhé!
                   </div>

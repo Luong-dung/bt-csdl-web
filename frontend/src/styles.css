@@ -262,7 +262,7 @@ body::before {
   border-bottom: 1px solid rgba(148, 163, 184, .14);
 }
 .hero::before {
-  content: "KHOGA / 01";
+  content: "NEXUS / 01";
   position: absolute;
   top: 0;
   right: 0;
@@ -570,7 +570,7 @@ body::before {
   background: repeating-linear-gradient(128deg, transparent 0 22px, rgba(230, 222, 255, .1) 23px 24px, transparent 25px 48px);
 }
 .hero::after {
-  content: "KHOGA ARENA";
+  content: "NEXUS ARENA";
   right: 7%;
   bottom: 20px;
   color: rgba(235, 229, 255, .12);
@@ -812,7 +812,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--fantasy-lilac); 
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 76px;
+  height: 68px;
   padding: 0 36px;
   background: rgba(7, 11, 21, 0.94);
   backdrop-filter: blur(16px);
@@ -835,23 +835,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--fantasy-lilac); 
   align-items: center;
   text-decoration: none;
   flex-shrink: 0;
-  gap: 13px;
-}
-
-.navbar-brand-logo .brand-logo-img {
-  width: 54px;
-  height: 54px;
-  border-radius: 10px;
-  object-fit: cover;
-  object-position: center top;
-  border: 1.5px solid rgba(56, 189, 248, 0.65);
-  box-shadow: 0 3px 16px rgba(0, 240, 255, 0.32);
-  transition: transform 0.2s ease, border-color 0.2s ease;
-}
-
-.navbar-brand-logo:hover .brand-logo-img {
-  transform: scale(1.06);
-  border-color: rgba(251, 191, 36, 0.8);
+  gap: 10px;
 }
 
 .navbar-brand-logo .brand-mark {
@@ -879,16 +863,16 @@ input:focus, select:focus, textarea:focus { border-color: var(--fantasy-lilac); 
 
 .navbar-brand-logo .brand-text strong {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 22px;
+  font-size: 16px;
   font-weight: 900;
   letter-spacing: .08em;
   color: #f8fafc;
 }
 
 .navbar-brand-logo .brand-text span {
-  font-size: 11.5px;
+  font-size: 9px;
   font-weight: 800;
-  letter-spacing: .32em;
+  letter-spacing: .28em;
   color: #38bdf8;
 }
 
@@ -4834,6 +4818,11 @@ input:focus, select:focus, textarea:focus { border-color: var(--fantasy-lilac); 
 }
 
 /* W49-03: Floating Tournament Lookup Chatbot Widget (Nexus Arena Theme) */
+.tournament-detail,
+.bracket-view-section {
+  scroll-margin-top: 7rem;
+}
+
 .chat-widget-container {
   position: fixed;
   right: 22px;

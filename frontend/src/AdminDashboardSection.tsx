@@ -258,7 +258,7 @@ export function AdminDashboardSection({
     >
       <div className="section-header">
         <div>
-          <span className="auth-overline">KHOGA ADMIN CONTROL</span>
+          <span className="auth-overline">NEXUS ADMIN CONTROL</span>
           <h2>Bảng điều khiển Quản trị (ADMIN)</h2>
           <p className="muted small-text">
             Tổng quan hệ thống thời gian thực: người dùng, đội tuyển, giải đấu

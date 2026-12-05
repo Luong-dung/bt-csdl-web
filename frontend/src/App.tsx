@@ -523,7 +523,7 @@ const NEWS_ARTICLES: NewsArticle[] = [
     summary: "Khu vực APAC và Việt Nam sẵn sàng bước vào vòng chung kết nảy lửa với tổng giải thưởng kỷ lục cùng 4 tấm vé trực tiếp tới giải Vô Địch Thế Giới.",
     content: "Sau nhiều tuần thi đấu căng thẳng ở vòng bảng, 32 cờ thủ xuất sắc nhất đã chính thức ghi tên mình vào Vòng Chung Kết Đấu Trường Chân Lý Mùa 18. Giải đấu sẽ diễn ra theo thể thức tính điểm Checkpoint 18 điểm đầy kịch tính. Các kỳ thủ sẽ phải thể hiện sự am hiểu sâu sắc về meta, khả năng xoay bài linh hoạt và bản lĩnh thép để giành chức vô địch cùng tấm vé đại diện khu vực tham dự CKTG.",
     date: "01/11/2026",
-    author: "Khoga Newsroom",
+    author: "Nexus Newsroom",
     image: "/games/teamfight-tactics.png",
   },
   {
@@ -722,6 +722,13 @@ export default function App() {
   const [tournamentDeleteError, setTournamentDeleteError] = useState("");
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [selectedTournament, setSelectedTournament] = useState<Tournament | null>(null);
+  const [pendingChatScroll, setPendingChatScroll] = useState<{
+    target: ChatOpenTarget;
+    viewVersion: number;
+    sessionVersion: number;
+  } | null>(null);
+  const tournamentDetailRef = useRef<HTMLDivElement>(null);
+  const tournamentBracketRef = useRef<HTMLDivElement>(null);
   const [tournamentCapabilities, setTournamentCapabilities] = useState<TournamentCapabilities | null>(null);
   const [tournamentLoading, setTournamentLoading] = useState(false);
   const [capabilityError, setCapabilityError] = useState("");
@@ -1169,11 +1176,11 @@ export default function App() {
   const activePreviewMeta = activePreviewGame
     ? getGameMeta(activePreviewGame, publishers)
     : {
-        title: "KHOGA ARENA",
+        title: "NEXUS ARENA",
         subtitle: "ĐẤU TRƯỜNG ESPORTS",
         tagline: "Chọn tựa game để khám phá các giải đấu và bảng đấu tương ứng.",
         coverImage: "/games/league-of-legends.png",
-        badge: "KHOGA",
+        badge: "NEXUS",
         publisherName: "ESPORTS",
       };
 
@@ -5178,7 +5185,7 @@ export default function App() {
     }
   };
 
-  const viewTournament = async (tournamentId: number) => {
+  const viewTournament = async (tournamentId: number, chatTarget?: ChatOpenTarget) => {
     const version = ++tournamentViewVersion.current;
     const sessionV = sessionVersion.current;
     setError("");
@@ -5241,6 +5248,10 @@ export default function App() {
         bracketPromise,
       ]);
       if (tournamentViewVersion.current !== version || sessionVersion.current !== sessionV) return;
+
+      if (chatTarget) {
+        setPendingChatScroll({ target: chatTarget, viewVersion: version, sessionVersion: sessionV });
+      }
 
       if (token && approvedData?.list && (caps?.can_manage || caps?.can_lock_roster)) {
         void loadApprovedTeamRosterStatuses(tournamentId, approvedData.list, token, version, sessionV);
@@ -5469,31 +5480,29 @@ export default function App() {
     }
   };
 
-  const openTournamentFromChat = async (tournamentId: number, target: ChatOpenTarget) => {
-    await viewTournament(tournamentId);
-    setTimeout(() => {
-      const targetEl =
-        target === "bracket"
-          ? document.querySelector('[data-testid="tournament-bracket-section"]') ??
-            document.querySelector(".tournament-detail") ??
-            document.getElementById("tournaments")
-          : document.querySelector(".tournament-detail") ??
-            document.getElementById("tournaments");
-      if (targetEl) {
-        targetEl.scrollIntoView({ behavior: "smooth" });
-      }
-    }, 80);
-  };
+  useEffect(() => {
+    if (!pendingChatScroll) return;
+    if (
+      pendingChatScroll.viewVersion !== tournamentViewVersion.current ||
+      pendingChatScroll.sessionVersion !== sessionVersion.current
+    ) return;
+
+    const target = pendingChatScroll.target === "bracket"
+      ? tournamentBracketRef.current ?? tournamentDetailRef.current
+      : tournamentDetailRef.current;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target?.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth" });
+  }, [pendingChatScroll]);
 
   return (
     <>
       {/* Horizontal Top Navigation Bar */}
       <header className="ewc-navbar" aria-label="Thanh điều hướng chính">
         <div className="ewc-nav-left">
-          <a className="ewc-logo-wrap navbar-brand-logo" href="#top" title="Khoga Arena">
-            <img src="/khoga-logo.jpg" alt="Khoga Arena logo" className="brand-logo-img" />
+          <a className="ewc-logo-wrap navbar-brand-logo" href="#top" title="Nexus Arena">
+            <span className="brand-mark">N</span>
             <span className="brand-text">
-              <strong>KHOGA</strong>
+              <strong>NEXUS</strong>
               <span>ARENA</span>
             </span>
           </a>
@@ -6014,7 +6023,7 @@ export default function App() {
                   className="mega-link-item"
                   onClick={() => {
                     setShowGamesBar(false);
-                    setNotice("Hệ thống giải đấu Khoga Arena phiên bản 2.0.");
+                    setNotice("Hệ thống giải đấu Nexus Arena phiên bản 2.0.");
                   }}
                 >
                   <span>{t.megaRules}</span>
@@ -6366,7 +6375,7 @@ export default function App() {
             {globalCapabilities?.can_create_tournament && <details className="tournament-create"><summary><span>+</span> {t.btnCreateTournament}</summary><form onSubmit={submitTournament} className="tournament-form">
         <label>{t.tcNameLabel}<input name="name" placeholder={t.tcNamePlaceholder} minLength={3} maxLength={150} required /></label><label>{t.tcGameLabel}<select name="game_id" defaultValue="" required onChange={(e) => setCreateTournamentGameId(e.target.value)}><option value="" disabled>{t.tcGameSelect}</option>{games.filter((game) => game.game_id > 0).map((game) => <option key={game.game_id} value={game.game_id}>{getLocalizedGameName(game.name, lang)}</option>)}</select></label><label>{t.tcFormatLabel}<select name="format" defaultValue="SINGLE_ELIM"><option value="SINGLE_ELIM">Single Elimination</option><option value="DOUBLE_ELIM">Double Elimination</option><option value="ROUND_ROBIN">Round Robin</option></select></label><label>{t.tcStartLabel}<input name="start_date" type="date" required /></label><label>{t.tcEndLabel}<input name="end_date" type="date" /></label><label>{t.tcAreaLabel}<select name="area_id" defaultValue=""><option value="">{t.tcAreaGlobal}</option>{createFormAreas.map((area) => <option key={area.area_id} value={area.area_id}>{area.name}</option>)}</select></label><label className="wide-field">{t.tcDescLabel}<textarea name="description" maxLength={2000} placeholder={t.tcDescPlaceholder} /></label><button className="button" disabled={tournamentLoading}>{t.tcSubmitBtn}</button>
       </form></details>}
-      {selectedTournament && <div className="tournament-detail">
+      {selectedTournament && <div className="tournament-detail" ref={tournamentDetailRef}>
         <div className="detail-header"><div><span className="eyebrow">{t.detailTitle}</span><h3>{selectedTournament.name}</h3><p>{games.find((game) => game.game_id === selectedTournament.game_id)?.name ?? "Game"} · {selectedTournament.format.replace("_", " ")}</p></div><button className="link-button" onClick={closeTournamentDetail}>{t.detailClose}</button></div>
                 <div className="detail-stats">
           <div><span>{t.detailStatus}</span><strong className={`status status-${selectedTournament.status.toLowerCase()}`}>{selectedTournament.status}</strong></div>
@@ -7298,7 +7307,7 @@ export default function App() {
         )}
 
         {(selectedTournament.format === "SINGLE_ELIM" || bracketData !== null || bracketViewLoading || Boolean(bracketViewError)) && (
-          <div className="bracket-view-section" data-testid="tournament-bracket-section">
+          <div className="bracket-view-section" data-testid="tournament-bracket-section" ref={tournamentBracketRef}>
             <div className="section-header">
               <div>
                 <h4>Nhánh đấu Loại trực tiếp (Bracket)</h4>
@@ -9421,7 +9430,7 @@ export default function App() {
                   type="text"
                   name="new_org_name"
                   data-testid="org-create-name-input"
-                  placeholder="Ví dụ: Khoga Esports Organization"
+                  placeholder="Ví dụ: Nexus Esports Organization"
                   maxLength={150}
                   value={newOrgName}
                   disabled={orgCreateLoading}
@@ -9615,7 +9624,7 @@ export default function App() {
           ✕
         </button>
         <div className="auth-kicker">
-          <span className="auth-status-dot" /> KHOGA IDENTITY <span>SECURE ACCESS</span>
+          <span className="auth-status-dot" /> NEXUS IDENTITY <span>SECURE ACCESS</span>
         </div>
         <div className="panel-title" style={{ marginBottom: "16px" }}>
           <div>
@@ -9749,6 +9758,6 @@ export default function App() {
     </div>
   )}
 
-  <ChatWidget apiBase={API} onOpenTournament={openTournamentFromChat} />
+  <ChatWidget apiBase={API} onOpenTournament={viewTournament} />
   </>);
 }
