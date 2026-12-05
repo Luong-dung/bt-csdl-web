@@ -525,7 +525,7 @@ const NEWS_ARTICLES: NewsArticle[] = [
     summary: "Khu vực APAC và Việt Nam sẵn sàng bước vào vòng chung kết nảy lửa với tổng giải thưởng kỷ lục cùng 4 tấm vé trực tiếp tới giải Vô Địch Thế Giới.",
     content: "Sau nhiều tuần thi đấu căng thẳng ở vòng bảng, 32 cờ thủ xuất sắc nhất đã chính thức ghi tên mình vào Vòng Chung Kết Đấu Trường Chân Lý Mùa 18. Giải đấu sẽ diễn ra theo thể thức tính điểm Checkpoint 18 điểm đầy kịch tính. Các kỳ thủ sẽ phải thể hiện sự am hiểu sâu sắc về meta, khả năng xoay bài linh hoạt và bản lĩnh thép để giành chức vô địch cùng tấm vé đại diện khu vực tham dự CKTG.",
     date: "01/11/2026",
-    author: "Nexus Newsroom",
+    author: "Khoga Newsroom",
     image: "/games/teamfight-tactics.png",
   },
   {
@@ -1189,11 +1189,11 @@ export default function App() {
   const activePreviewMeta = activePreviewGame
     ? getGameMeta(activePreviewGame, publishers)
     : {
-        title: "NEXUS ARENA",
+        title: "KHOGA ARENA",
         subtitle: "ĐẤU TRƯỜNG ESPORTS",
         tagline: "Chọn tựa game để khám phá các giải đấu và bảng đấu tương ứng.",
         coverImage: "/games/league-of-legends.png",
-        badge: "NEXUS",
+        badge: "KHOGA",
         publisherName: "ESPORTS",
       };
 
@@ -5483,10 +5483,10 @@ export default function App() {
       {/* Horizontal Top Navigation Bar */}
       <header className="ewc-navbar" aria-label="Thanh điều hướng chính">
         <div className="ewc-nav-left">
-          <a className="ewc-logo-wrap navbar-brand-logo" href="#top" title="Nexus Arena">
-            <span className="brand-mark">N</span>
+          <a className="ewc-logo-wrap navbar-brand-logo" href="#top" title="Khoga Arena">
+            <img src="/khoga-logo.jpg" alt="Khoga Arena logo" className="brand-logo-img" />
             <span className="brand-text">
-              <strong>NEXUS</strong>
+              <strong>KHOGA</strong>
               <span>ARENA</span>
             </span>
           </a>
@@ -6007,7 +6007,7 @@ export default function App() {
                   className="mega-link-item"
                   onClick={() => {
                     setShowGamesBar(false);
-                    setNotice("Hệ thống giải đấu Nexus Arena phiên bản 2.0.");
+                    setNotice("Hệ thống giải đấu Khoga Arena phiên bản 2.0.");
                   }}
                 >
                   <span>{t.megaRules}</span>
@@ -9270,7 +9270,7 @@ export default function App() {
                   type="text"
                   name="new_org_name"
                   data-testid="org-create-name-input"
-                  placeholder="Ví dụ: Nexus Esports Organization"
+                  placeholder="Ví dụ: Khoga Esports Organization"
                   maxLength={150}
                   value={newOrgName}
                   disabled={orgCreateLoading}
@@ -9464,7 +9464,7 @@ export default function App() {
           ✕
         </button>
         <div className="auth-kicker">
-          <span className="auth-status-dot" /> NEXUS IDENTITY <span>SECURE ACCESS</span>
+          <span className="auth-status-dot" /> KHOGA IDENTITY <span>SECURE ACCESS</span>
         </div>
         <div className="panel-title" style={{ marginBottom: "16px" }}>
           <div>

@@ -1621,7 +1621,7 @@ export function getLocalizedNews(lang: LangCode): NewsArticle[] {
         summary: "APAC and Western regions enter intense finals with a record $500,000 prize pool and exclusive global slots.",
         content: "After weeks of rigorous Swiss-stage competition, 32 elite tacticians have secured their spots in the Set 18 Grand Finals. The tournament will feature the pulse-pounding 18-point Checkpoint format. Players will need deep meta mastery, adaptive pivoting, and ironclad composure to lift the trophy and represent their region at Worlds.",
         date: "Nov 01, 2026",
-        author: "Nexus Newsroom",
+        author: "Khoga Newsroom",
         image: "/games/teamfight-tactics.png",
       },
       {
@@ -1719,7 +1719,7 @@ export function getLocalizedNews(lang: LangCode): NewsArticle[] {
         summary: "賞金総額50万ドルと世界大会出場枠を懸け、APACおよび世界の強豪が激突します。",
         content: "スイスステージを勝ち抜いた32名のエリートプレイヤーがSet 18決勝への切符を手にしました。18ポイントのチェックポイント方式が採用され、柔軟な構成判断と勝負強さが栄冠への鍵となります。",
         date: "2026年11月1日",
-        author: "Nexus Newsroom",
+        author: "Khoga Newsroom",
         image: "/games/teamfight-tactics.png",
       },
       {
@@ -1768,7 +1768,7 @@ export function getLocalizedNews(lang: LangCode): NewsArticle[] {
         summary: "亚太及全球赛区会师终极对决，争夺50万美元总奖金与全球直通席位。",
         content: "经过瑞士轮的激烈拼杀，32位顶尖弈士成功晋级第18赛季总决赛。本次赛事采用18分登顶制，极其考验选手对版本环境的理解、临场变阵速度与大心脏抗压能力。",
         date: "2026年11月01日",
-        author: "Nexus 新闻室",
+        author: "Khoga 新闻室",
         image: "/games/teamfight-tactics.png",
       },
       {
@@ -1817,7 +1817,7 @@ export function getLocalizedNews(lang: LangCode): NewsArticle[] {
       summary: "Khu vực APAC và Việt Nam sẵn sàng bước vào vòng chung kết nảy lửa với tổng giải thưởng kỷ lục 500.000 USD cùng vé đi CKTG.",
       content: "Sau nhiều tuần thi đấu căng thẳng ở vòng bảng, 32 cờ thủ xuất sắc nhất đã chính thức ghi tên mình vào Vòng Chung Kết Đấu Trường Chân Lý Mùa 18. Giải đấu sẽ diễn ra theo thể thức tính điểm Checkpoint 18 điểm đầy kịch tính. Các kỳ thủ sẽ phải thể hiện sự am hiểu sâu sắc về meta, khả năng xoay bài linh hoạt và bản lĩnh thép để giành chức vô địch cùng tấm vé đại diện khu vực tham dự CKTG.",
       date: "01/11/2026",
-      author: "Nexus Newsroom",
+      author: "Khoga Newsroom",
       image: "/games/teamfight-tactics.png",
     },
     {
