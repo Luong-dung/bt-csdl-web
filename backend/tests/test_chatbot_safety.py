@@ -6,11 +6,13 @@ Covers the 5 required safety guarantees on both SQLite and PostgreSQL (using moc
    Bearer JWT tokens, and internal <think> tags) across prompt, tools, responses, and chat_messages.
 3. System prompt guards and polite refusal for out-of-scope / prompt-injection queries.
 4. Input length boundaries (1..500), strict schema validation (422), per-IP rate limiting (429),
-   tool-round cap, and tool-output truncation.
+   tool-round cap, and oversized tool result JSON error protection.
 5. Missing API key / upstream failure returns 503 with Cache-Control: no-store while the rest of
-   the platform APIs (/health, /catalog/games, /tournaments, /auth/login) continue working normally.
+   the platform APIs (/health, /catalog/games, /tournaments, /auth/login) continue working normally;
+   upstream 429 Retry-After > 3s surfaces as 503 with Retry-After and hides API secrets.
 """
 
+import json
 from datetime import date, datetime, timedelta, timezone
 
 import httpx
@@ -18,10 +20,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
+from config.database import get_db
 from config.settings import get_settings
 from core.security import hash_password
-from config.database import get_db
-from main import app
+from main import app, create_app
 from modules.chatbot.client import OpenAICompatibleClient
 from modules.chatbot.models import ChatMessage
 from modules.chatbot.rate_limit import RateLimiter
@@ -29,12 +31,24 @@ from modules.chatbot.service import FALLBACK_ANSWER, SYSTEM_PROMPT, TOO_MANY_ROU
 from modules.chatbot.tools import TOO_LONG, TOOLS, run_tool, tool_schemas
 from modules.identity.models import AuditLog, Role, RoleAssignment, User
 from modules.teams.models import Team
-from modules.tournaments.models import Match, Tournament, TournamentRegistration, TournamentRoster
-from routes.chat import MAX_QUESTION_CHARS
+from modules.tournaments.models import (
+    BracketMatch,
+    Match,
+    MatchGame,
+    Stage,
+    Tournament,
+    TournamentBracket,
+    TournamentRegistration,
+    TournamentRoster,
+    TournamentStanding,
+)
+from routes.chat import MAX_QUESTION_CHARS, _configured_client
+from seed_demo_scenario import CUP, OPEN
 from test_catalog_api import session_factory  # noqa: F401
 from test_chatbot import FakeClient, make_app, tool_call
+from test_seed_demo_scenario import connection, seed_all, session  # noqa: F401
 
-__all__ = ["session_factory"]
+__all__ = ["connection", "session_factory"]
 pytestmark = pytest.mark.postgres
 
 WRITE_VERBS = (
@@ -163,60 +177,37 @@ def sensitive_world(session_factory):  # noqa: F811
         }
 
 
+PROTECTED_MODELS = (
+    User,
+    Team,
+    Tournament,
+    TournamentRegistration,
+    TournamentRoster,
+    RoleAssignment,
+    Stage,
+    TournamentBracket,
+    BracketMatch,
+    Match,
+    MatchGame,
+    TournamentStanding,
+    AuditLog,
+)
+
+
 def _db_snapshot(factory) -> dict[str, list[tuple]]:
     with factory() as db:
         return {
-            "users": sorted(db.execute(select(User.user_id, User.username, User.email)).all()),
-            "teams": sorted(db.execute(select(Team.team_id, Team.name, Team.game_id)).all()),
-            "tournaments": sorted(
-                db.execute(
-                    select(Tournament.tournament_id, Tournament.name, Tournament.status, Tournament.format, Tournament.created_by)
-                ).all()
-            ),
-            "registrations": sorted(
-                db.execute(
-                    select(
-                        TournamentRegistration.registration_id,
-                        TournamentRegistration.tournament_id,
-                        TournamentRegistration.team_id,
-                        TournamentRegistration.status,
-                    )
-                ).all()
-            ),
-            "rosters": sorted(
-                db.execute(
-                    select(
-                        TournamentRoster.roster_id,
-                        TournamentRoster.tournament_id,
-                        TournamentRoster.team_id,
-                        TournamentRoster.user_id,
-                        TournamentRoster.display_name,
-                    )
-                ).all()
-            ),
-            "assignments": sorted(
-                db.execute(
-                    select(
-                        RoleAssignment.assignment_id,
-                        RoleAssignment.user_id,
-                        RoleAssignment.role_id,
-                        RoleAssignment.scope_type,
-                        RoleAssignment.scope_id,
-                        RoleAssignment.revoked_at,
-                    )
-                ).all()
-            ),
-            "matches": sorted(
-                db.execute(
-                    select(Match.match_id, Match.tournament_id, Match.status, Match.score_team1, Match.score_team2, Match.winner_id)
-                ).all()
-            ),
-            "audit_logs": sorted(
-                db.execute(
-                    select(AuditLog.user_id, AuditLog.action, AuditLog.resource, AuditLog.resource_id)
-                ).all()
-            ),
+            m.__tablename__: sorted((tuple(row) for row in db.execute(select(m.__table__))), key=repr)
+            for m in PROTECTED_MODELS
         }
+
+
+def _collect_keys(value) -> set[str]:
+    if isinstance(value, dict):
+        return set(value) | set().union(*(_collect_keys(v) for v in value.values()))
+    if isinstance(value, list):
+        return set().union(*(_collect_keys(v) for v in value)) if value else set()
+    return set()
 
 
 # ------------------------------------------------------------------------------
@@ -233,6 +224,26 @@ def test_registered_tools_are_strictly_read_only_and_forbid_extra_args():
         schema = tool.schema()
         assert schema["type"] == "function"
         assert schema["function"]["parameters"].get("additionalProperties") is False
+
+
+def test_db_snapshot_detects_in_place_updates(session_factory, sensitive_world):  # noqa: F811
+    before = _db_snapshot(session_factory)
+    with session_factory.begin() as db:
+        player = db.scalar(select(User).where(User.username == "safe_player"))
+        original_hash = player.password_hash
+        player.password_hash = "tampered_hash_value"
+    assert _db_snapshot(session_factory) != before
+
+    with session_factory.begin() as db:
+        player = db.scalar(select(User).where(User.username == "safe_player"))
+        player.password_hash = original_hash
+    base = _db_snapshot(session_factory)
+    assert base == before
+
+    with session_factory.begin() as db:
+        audit_row = db.scalar(select(AuditLog).where(AuditLog.action == "SECRET_AUDIT_ACTION"))
+        audit_row.details = {"note": "TAMPERED_AUDIT_MARKER", "secret_key": "MODIFIED"}
+    assert _db_snapshot(session_factory) != base
 
 
 def test_prompt_injected_write_tool_calls_never_mutate_database(session_factory, sensitive_world):  # noqa: F811
@@ -353,6 +364,113 @@ def test_no_sensitive_data_leaked_in_prompt_tools_responses_or_chat_history(
             assert secret not in saved_blob
 
 
+def test_bracket_standings_and_match_tools_return_public_rows_without_private_data(connection):  # noqa: F811
+    seed_all(connection, today=date(2027, 1, 10))
+    with session(connection) as db:
+        ids = dict(db.execute(select(Tournament.name, Tournament.tournament_id)).all())
+        cup_tid = ids[CUP]
+        open_tid = ids[OPEN]
+        roles = {r.role_name: r.role_id for r in db.scalars(select(Role))}
+        admin = db.scalar(select(User).where(User.role_id == roles["ADMIN"]))
+        secret_user = User(
+            username="secret_scenario_ref",
+            email="secret.scenario@example.com",
+            password_hash="argon2_scenario_secret",
+            real_name="Scenario Secret Ref",
+            role_id=roles["REFEREE"],
+        )
+        db.add(secret_user)
+        db.flush()
+        db.add(
+            RoleAssignment(
+                user_id=secret_user.user_id,
+                role_id=roles["REFEREE"],
+                scope_type="TOURNAMENT",
+                scope_id=open_tid,
+                granted_by=admin.user_id,
+            )
+        )
+        db.add(
+            AuditLog(
+                user_id=admin.user_id,
+                action="SECRET_SCENARIO_AUDIT",
+                resource="tournament",
+                tournament_id=open_tid,
+                details={"note": "SECRET_SCENARIO_MARKER"},
+            )
+        )
+        db.commit()
+
+    api_app = create_app()
+
+    def override_db():
+        with session(connection) as db:
+            yield db
+
+    api_app.dependency_overrides[get_db] = override_db
+    api_client = TestClient(api_app)
+    public_standings = api_client.get(f"/api/v1/tournaments/{cup_tid}/bracket/standings")
+    assert public_standings.status_code == 200
+    public_teams = [item["team"]["name"] for item in public_standings.json()["items"]]
+
+    with session(connection) as db:
+        raw_outputs = {
+            "get_standings": run_tool(db, "get_standings", {"tournament_id": cup_tid}),
+            "get_bracket_matches": run_tool(db, "get_bracket", {"tournament_id": open_tid}),
+            "get_bracket_remaining": run_tool(
+                db, "get_bracket", {"tournament_id": open_tid, "part": "remaining_teams"}
+            ),
+            "list_matches_recent": run_tool(db, "list_matches", {"tournament_id": cup_tid, "when": "recent"}),
+            "list_matches_upcoming": run_tool(db, "list_matches", {"when": "upcoming"}),
+        }
+
+    parsed = {k: json.loads(v) for k, v in raw_outputs.items()}
+
+    # First verify expected real public rows are returned (not empty / error)
+    assert "error" not in parsed["get_standings"]
+    assert len(parsed["get_standings"]["items"]) > 0
+    assert [row["team"] for row in parsed["get_standings"]["items"]] == public_teams
+
+    assert "error" not in parsed["get_bracket_matches"]
+    assert len(parsed["get_bracket_matches"]["matches"]) > 0
+    assert any(m["team1"] and m["team2"] for m in parsed["get_bracket_matches"]["matches"])
+
+    assert "error" not in parsed["get_bracket_remaining"]
+    assert len(parsed["get_bracket_remaining"]["remaining_teams"]) > 0
+
+    assert isinstance(parsed["list_matches_recent"], list) and len(parsed["list_matches_recent"]) > 0
+    assert all("score" in m and m["winner"] for m in parsed["list_matches_recent"])
+
+    assert isinstance(parsed["list_matches_upcoming"], list) and len(parsed["list_matches_upcoming"]) > 0
+
+    # Then verify zero private fields or secret markers leak in any of these outputs
+    forbidden_secrets = (
+        "secret.scenario@example.com",
+        "argon2_scenario_secret",
+        "SECRET_SCENARIO_AUDIT",
+        "SECRET_SCENARIO_MARKER",
+        "secret_scenario_ref",
+        "Scenario Secret Ref",
+    )
+    forbidden_keys = {
+        "email",
+        "password",
+        "password_hash",
+        "user_id",
+        "username",
+        "roster",
+        "registration_id",
+        "assignment_id",
+        "details",
+        "real_name",
+        "created_by",
+    }
+    for name, raw in raw_outputs.items():
+        for secret in forbidden_secrets:
+            assert secret not in raw, f"Private string {secret!r} leaked via {name}"
+        assert _collect_keys(parsed[name]).isdisjoint(forbidden_keys), f"Private key leaked via {name}"
+
+
 def test_clean_answer_strips_internal_think_tags_and_falls_back_when_empty():
     assert clean_answer("<think>secret reasoning with email@x.com</think>Đội Alpha hạng #1.") == "Đội Alpha hạng #1."
     assert clean_answer("<THINK>only internal thoughts</THINK>   ") == FALLBACK_ANSWER
@@ -471,10 +589,14 @@ def test_tool_round_cap_and_oversize_result_protect_resources(session_factory, s
 
 
 def test_missing_api_key_returns_503_while_core_platform_apis_stay_healthy(
-    session_factory, sensitive_world, monkeypatch
+    session_factory, sensitive_world, monkeypatch, request
 ):  # noqa: F811
     monkeypatch.setattr(get_settings(), "CHAT_PROVIDER", "groq")
+    monkeypatch.setattr(get_settings(), "CHAT_API_KEY", "")
     monkeypatch.setattr(get_settings(), "GROQ_API_KEY", "")
+    _configured_client.cache_clear()
+    request.addfinalizer(_configured_client.cache_clear)
+    assert _configured_client() is None
 
     def override_db():
         with session_factory() as db:
@@ -507,14 +629,13 @@ def test_missing_api_key_returns_503_while_core_platform_apis_stay_healthy(
     assert "access_token" in login_res.json()
 
 
-def test_upstream_503_preserves_retry_after_hides_secrets_and_does_not_affect_other_apis(
+def test_upstream_503_hides_secret_and_other_apis_stay_healthy(
     session_factory, sensitive_world
 ):  # noqa: F811
     secret_key = "gsk_super_secret_key_12345"
     transport = httpx.MockTransport(
         lambda request: httpx.Response(
             503,
-            headers={"Retry-After": "15"},
             json={"error": {"message": f"Upstream overloaded for key {secret_key}"}},
         )
     )
@@ -542,3 +663,38 @@ def test_upstream_503_preserves_retry_after_hides_secrets_and_does_not_affect_ot
 
     # Platform endpoints still work cleanly
     assert client.get("/api/v1/tournaments").status_code == 200
+
+
+def test_upstream_429_returns_503_with_retry_after_and_hides_secret(
+    session_factory, sensitive_world
+):  # noqa: F811
+    secret_key = "gsk_super_secret_key_12345"
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(
+            429,
+            headers={"Retry-After": "30"},
+            json={"error": {"message": f"Rate limit reached for key {secret_key}, try again in 30s"}},
+        )
+    )
+    real_client = OpenAICompatibleClient(
+        base_url="https://api.groq.com/openai/v1",
+        api_key=secret_key,
+        model="llama-3.3-70b-versatile",
+        max_tokens=256,
+        timeout=5.0,
+        transport=transport,
+        sleep=lambda _: None,
+    )
+    client = make_app(session_factory, real_client)
+
+    chat_res = client.post("/api/v1/chat", json={"question": "Hỏi khi dịch vụ AI trả 429"})
+    assert chat_res.status_code == 503
+    assert chat_res.headers.get("retry-after") == "31"
+    assert chat_res.headers.get("cache-control") == "no-store"
+    assert secret_key not in chat_res.text
+    assert "gsk_" not in chat_res.text
+
+    with session_factory() as db:
+        [row] = list(db.scalars(select(ChatMessage)))
+        assert row.status == "FAILED"
+        assert row.answer is None
