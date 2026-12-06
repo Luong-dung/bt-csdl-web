@@ -175,6 +175,12 @@ export function ChatWidget({ apiBase, onOpenTournament }: ChatWidgetProps) {
   const submitInFlightRef = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const nextLocalMsgIdRef = useRef(1);
+  const launcherRef = useRef<HTMLButtonElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const quickMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const restoreLauncherFocus = useRef(false);
 
   const checkChatStatus = async (signal?: AbortSignal): Promise<boolean> => {
     const reqV = ++statusVersionRef.current;
@@ -216,10 +222,24 @@ export function ChatWidget({ apiBase, onOpenTournament }: ChatWidgetProps) {
   }, [apiBase]);
 
   useEffect(() => {
-    if (isOpen && messagesEndRef.current) {
-      messagesEndRef.current.scrollIntoView({ behavior: "smooth" });
+    if (!enabled) return;
+    if (isOpen) {
+      closeButtonRef.current?.focus();
+    } else if (restoreLauncherFocus.current) {
+      restoreLauncherFocus.current = false;
+      launcherRef.current?.focus();
     }
+  }, [enabled, isOpen]);
+
+  useEffect(() => {
+    if (isOpen) messagesEndRef.current?.scrollIntoView({ block: "nearest" });
   }, [isOpen, messages.length, loading, error]);
+
+  const closeChat = () => {
+    restoreLauncherFocus.current = true;
+    setShowQuickMenu(false);
+    setIsOpen(false);
+  };
 
   const sendQuestion = async (rawText: string, options: { isRetry?: boolean } = {}) => {
     if (!enabled) return;
@@ -233,6 +253,10 @@ export function ChatWidget({ apiBase, onOpenTournament }: ChatWidgetProps) {
     if (trimmed.length > MAX_QUESTION_CHARS) {
       setFormError(`Câu hỏi tối đa ${MAX_QUESTION_CHARS} ký tự.`);
       return;
+    }
+
+    if (document.activeElement !== inputRef.current) {
+      panelRef.current?.focus({ preventScroll: true });
     }
 
     submitInFlightRef.current = true;
@@ -354,6 +378,7 @@ export function ChatWidget({ apiBase, onOpenTournament }: ChatWidgetProps) {
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    inputRef.current?.focus({ preventScroll: true });
     void sendQuestion(inputValue);
   };
 
@@ -387,8 +412,10 @@ export function ChatWidget({ apiBase, onOpenTournament }: ChatWidgetProps) {
         <button
           type="button"
           className="chat-fab-btn"
+          ref={launcherRef}
           data-testid="chat-toggle-btn"
           aria-expanded={false}
+          aria-haspopup="dialog"
           aria-label="Mở trợ lý tra cứu giải đấu"
           onClick={() => setIsOpen(true)}
         >
@@ -404,7 +431,7 @@ export function ChatWidget({ apiBase, onOpenTournament }: ChatWidgetProps) {
             />
             <path
               d="M7.8 13.3 10.75 9.8l2.15 2.05L16.2 9.4l-2.95 3.6-2.15-2.05-3.3 2.35Z"
-              fill="#0284c7"
+              fill="var(--arena-accent)"
             />
           </svg>
           <span className="chat-fab-status-dot" aria-hidden="true" />
@@ -412,9 +439,21 @@ export function ChatWidget({ apiBase, onOpenTournament }: ChatWidgetProps) {
       ) : (
         <aside
           className="chat-panel"
+          ref={panelRef}
           data-testid="chat-panel"
           role="dialog"
+          tabIndex={-1}
           aria-label="Trợ lý tra cứu giải đấu Esports"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            if (showQuickMenu) {
+              setShowQuickMenu(false);
+              quickMenuButtonRef.current?.focus();
+            } else {
+              closeChat();
+            }
+          }}
         >
           <div className="chat-panel-header">
             <div className="chat-panel-title-wrap">
@@ -433,16 +472,17 @@ export function ChatWidget({ apiBase, onOpenTournament }: ChatWidgetProps) {
               <button
                 type="button"
                 className="chat-header-close-btn"
+                ref={closeButtonRef}
                 data-testid="chat-close-btn"
                 aria-label="Đóng khung chat"
-                onClick={() => setIsOpen(false)}
+                onClick={closeChat}
               >
                 ✕
               </button>
             </div>
           </div>
 
-          <div className="chat-messages" data-testid="chat-messages">
+          <div className="chat-messages" data-testid="chat-messages" role="log" aria-label="Cuộc trò chuyện">
             {messages.length === 0 ? (
               <div className="chat-empty-state" data-testid="chat-empty-state">
                 <div className="chat-hero-banner">
@@ -700,7 +740,7 @@ export function ChatWidget({ apiBase, onOpenTournament }: ChatWidgetProps) {
           )}
 
           {formError && (
-            <div className="chat-form-error" data-testid="chat-form-error">
+            <div className="chat-form-error" id="chat-form-error" data-testid="chat-form-error" role="alert">
               {formError}
             </div>
           )}
@@ -709,6 +749,7 @@ export function ChatWidget({ apiBase, onOpenTournament }: ChatWidgetProps) {
             <button
               type="button"
               className="chat-menu-toggle-btn"
+              ref={quickMenuButtonRef}
               aria-label="Mở menu câu hỏi gợi ý"
               aria-expanded={showQuickMenu}
               title="Câu hỏi gợi ý"
@@ -725,13 +766,16 @@ export function ChatWidget({ apiBase, onOpenTournament }: ChatWidgetProps) {
             </button>
             <textarea
               className="chat-textarea"
+              ref={inputRef}
               data-testid="chat-input"
               rows={1}
               maxLength={MAX_QUESTION_CHARS}
               placeholder="Nhập câu hỏi giải đấu..."
               aria-label="Câu hỏi gửi trợ lý giải đấu"
+              aria-invalid={Boolean(formError)}
+              aria-describedby={formError ? "chat-form-error" : undefined}
               value={inputValue}
-              disabled={loading}
+              readOnly={loading}
               onKeyDown={handleKeyDown}
               onChange={(e) => {
                 setInputValue(e.target.value);

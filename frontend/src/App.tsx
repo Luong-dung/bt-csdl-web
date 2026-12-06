@@ -663,6 +663,9 @@ export default function App() {
   const currentLang = LANGUAGES.find((l) => l.code === lang) || LANGUAGES[0];
   const newsArticles = getLocalizedNews(lang);
 
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   const handleSelectLang = (code: LangCode) => {
     setLang(code);
@@ -733,6 +736,7 @@ export default function App() {
   const tournamentBracketRef = useRef<HTMLDivElement>(null);
   const [tournamentCapabilities, setTournamentCapabilities] = useState<TournamentCapabilities | null>(null);
   const [tournamentLoading, setTournamentLoading] = useState(false);
+  const tournamentListVersion = useRef(0);
   const [capabilityError, setCapabilityError] = useState("");
   const [approvedTeams, setApprovedTeams] = useState<ApprovedTeam[]>([]);
   const [managedTeamsForTournament, setManagedTeamsForTournament] = useState<Team[]>([]);
@@ -1241,6 +1245,7 @@ export default function App() {
   };
 
   const loadTournaments = async (page = tournamentPage, gameId = tournamentGameFilter, status = tournamentStatusFilter, areaId = tournamentAreaFilter) => {
+    const version = ++tournamentListVersion.current;
     if (gameId === "0") {
       setTournaments([]);
       setTournamentTotal(0);
@@ -1260,12 +1265,13 @@ export default function App() {
       const totalHeader = response.headers.get("x-total-count");
       const parsedTotal = totalHeader !== null ? parseInt(totalHeader, 10) : NaN;
       const allTournaments = (await response.json()) as Tournament[];
+      if (version !== tournamentListVersion.current) return;
       setTournaments(allTournaments);
       setTournamentTotal(!isNaN(parsedTotal) ? parsedTotal : allTournaments.length);
     } catch (reason) {
-      setTournamentError((reason as Error).message);
+      if (version === tournamentListVersion.current) setTournamentError((reason as Error).message);
     } finally {
-      setTournamentLoading(false);
+      if (version === tournamentListVersion.current) setTournamentLoading(false);
     }
   };
 
@@ -1350,7 +1356,7 @@ export default function App() {
       } else if (hash === "#areas") {
         setActiveNav("play");
         const el = document.getElementById("tournaments");
-        if (el) el.scrollIntoView({ behavior: "smooth" });
+        if (el) el.scrollIntoView();
       } else if (hash === "#news") {
         setActiveNav("news");
       } else if (hash === "#home" || hash === "#top" || hash === "") {
@@ -1360,6 +1366,7 @@ export default function App() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setIsAuthModalOpen(false);
+        setLangDropdownOpen(false);
         setUserMenuOpen(false);
         setShowGamesBar(false);
         setPublisherMenuOpen(false);
@@ -5484,7 +5491,7 @@ export default function App() {
       <header className="ewc-navbar" aria-label="Thanh điều hướng chính">
         <div className="ewc-nav-left">
           <a className="ewc-logo-wrap navbar-brand-logo" href="#top" title="Khoga Arena">
-            <img src="/khoga-logo.jpg" alt="Khoga Arena logo" className="brand-logo-img" />
+            <img src="/khoga-logo.jpg" alt="" className="brand-logo-img" />
             <span className="brand-text">
               <strong>KHOGA</strong>
               <span>ARENA</span>
@@ -5503,26 +5510,28 @@ export default function App() {
               setTournamentGameFilter("");
               setTournamentPage(0);
               const el = document.getElementById("top");
-              if (el) el.scrollIntoView({ behavior: "smooth" });
+              if (el) el.scrollIntoView();
             }}
             title="Trang chủ"
           >
-            <span className="ewc-icon"><img src="/ewc/icon-home.png" alt="Home" /></span>
+            <span className="ewc-icon" aria-hidden="true"><img src="/ewc/icon-home.png" alt="" /></span>
             <strong>{t.navHome}</strong>
           </button>
 
           <button
             type="button"
             className={`ewc-item ${activeNav === "play" || showGamesBar ? "active" : ""}`}
+            aria-expanded={showGamesBar}
+            aria-controls={showGamesBar ? "play-menu" : undefined}
             onClick={() => {
               setActiveNav("play");
               setShowGamesBar((prev) => !prev);
             }}
             title="Play / Giải đấu"
           >
-            <span className="ewc-icon"><img src="/ewc/icon-play.png" alt="Play" /></span>
+            <span className="ewc-icon" aria-hidden="true"><img src="/ewc/icon-play.png" alt="" /></span>
             <strong>{t.navPlay}</strong>
-            <span className="nav-chevron">{showGamesBar || activeNav === "play" ? "▴" : "▾"}</span>
+            <span className="nav-chevron" aria-hidden="true">{showGamesBar ? "▴" : "▾"}</span>
           </button>
 
           <button
@@ -5532,11 +5541,11 @@ export default function App() {
               setActiveNav("team");
               setShowGamesBar(false);
               const el = document.getElementById("teams");
-              if (el) el.scrollIntoView({ behavior: "smooth" });
+              if (el) el.scrollIntoView();
             }}
             title="Team / Đội tuyển"
           >
-            <span className="ewc-icon">
+            <span className="ewc-icon" aria-hidden="true">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
                 <circle cx="9" cy="7" r="4" />
@@ -5554,11 +5563,11 @@ export default function App() {
               setActiveNav("news");
               setShowGamesBar(false);
               const el = document.getElementById("news");
-              if (el) el.scrollIntoView({ behavior: "smooth" });
+              if (el) el.scrollIntoView();
             }}
             title="News / Tin tức"
           >
-            <span className="ewc-icon">
+            <span className="ewc-icon" aria-hidden="true">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2" />
                 <path d="M18 14h-8" />
@@ -5576,6 +5585,8 @@ export default function App() {
               className="ewc-lang-block"
               type="button"
               title="Chọn ngôn ngữ / Select Language"
+              aria-label={`Chọn ngôn ngữ / Select Language: ${currentLang.label}`}
+              aria-expanded={langDropdownOpen}
               onClick={() => setLangDropdownOpen((prev) => !prev)}
             >
               <span className="ewc-lang-flag">{currentLang.flag}</span>
@@ -5601,21 +5612,22 @@ export default function App() {
           </div>
 
           {user ? (
-            <div
-              className="ewc-user-block is-authenticated"
-              title={`Tài khoản: ${user.username}`}
-              onClick={() => setUserMenuOpen((prev) => !prev)}
-              tabIndex={0}
-              role="button"
-              aria-label="Tài khoản người dùng"
-            >
-              <span className="ewc-avatar-wrap">
-                <img src="/ewc/avatar.png" alt={user.username} className="ewc-avatar-img" />
-              </span>
-              <strong className="ewc-username">{user.username}</strong>
-
+            <div className="ewc-account-menu">
+              <button
+                type="button"
+                className="ewc-user-block is-authenticated"
+                title={`${t.navAccount}: ${user.username}`}
+                aria-label={`${t.navAccount}: ${user.username}`}
+                aria-expanded={userMenuOpen}
+                onClick={() => setUserMenuOpen((prev) => !prev)}
+              >
+                <span className="ewc-avatar-wrap" aria-hidden="true">
+                  <img src="/ewc/avatar.png" alt="" className="ewc-avatar-img" />
+                </span>
+                <strong className="ewc-username">{user.username}</strong>
+              </button>
               {userMenuOpen && (
-                <div className="ewc-user-dropdown" onClick={(e) => e.stopPropagation()}>
+                <div className="ewc-user-dropdown">
                   <div className="dropdown-user-info">
                     <strong>{user.username}</strong>
                     <span className="dropdown-role">{user.role}</span>
@@ -5631,7 +5643,7 @@ export default function App() {
                         onClick={() => {
                           setUserMenuOpen(false);
                           const el = document.getElementById("admin-dashboard");
-                          if (el) el.scrollIntoView({ behavior: "smooth" });
+                          if (el) el.scrollIntoView();
                         }}
                       >
                         📊 Bảng điều khiển Quản trị
@@ -5648,7 +5660,7 @@ export default function App() {
                         onClick={() => {
                           setUserMenuOpen(false);
                           const el = document.getElementById("admin-roles");
-                          if (el) el.scrollIntoView({ behavior: "smooth" });
+                          if (el) el.scrollIntoView();
                         }}
                       >
                         🔑 Phân quyền hệ thống
@@ -5664,7 +5676,7 @@ export default function App() {
                         onClick={() => {
                           setUserMenuOpen(false);
                           const el = document.getElementById("catalog");
-                          if (el) el.scrollIntoView({ behavior: "smooth" });
+                          if (el) el.scrollIntoView();
                         }}
                       >
                         ⚙ {t.catalogAdminBtn}
@@ -5680,7 +5692,7 @@ export default function App() {
                         onClick={() => {
                           setUserMenuOpen(false);
                           const el = document.getElementById("audit-logs");
-                          if (el) el.scrollIntoView({ behavior: "smooth" });
+                          if (el) el.scrollIntoView();
                         }}
                       >
                         📋 Nhật ký hoạt động
@@ -5739,7 +5751,7 @@ export default function App() {
 
       {/* Play Mega Menu (As shown in the video) */}
       {showGamesBar && (
-        <aside className="play-mega-menu" aria-label="Mega menu tựa game và nhà phát hành">
+        <aside className="play-mega-menu" id="play-menu" aria-label="Mega menu tựa game và nhà phát hành">
           {/* Top Bar: Publisher Switcher & Close button */}
           <div className="mega-menu-top">
             <div className="mega-publisher-select-box">
@@ -5878,7 +5890,7 @@ export default function App() {
                         setTournamentPage(0);
                         setShowGamesBar(false);
                         const el = document.getElementById("tournaments");
-                        if (el) el.scrollIntoView({ behavior: "smooth" });
+                        if (el) el.scrollIntoView();
                       }}
                     >
                       <span className="mega-game-item-left">
@@ -5915,7 +5927,7 @@ export default function App() {
                     setTournamentPage(0);
                     setShowGamesBar(false);
                     const el = document.getElementById("tournaments");
-                    if (el) el.scrollIntoView({ behavior: "smooth" });
+                    if (el) el.scrollIntoView();
                   }}
                 >
                   <span>{t.megaAllTournaments}</span>
@@ -5928,7 +5940,7 @@ export default function App() {
                     setTournamentStatusFilter("ONGOING");
                     setShowGamesBar(false);
                     const el = document.getElementById("tournaments");
-                    if (el) el.scrollIntoView({ behavior: "smooth" });
+                    if (el) el.scrollIntoView();
                   }}
                 >
                   <span>{t.megaOngoing}</span>
@@ -5940,7 +5952,7 @@ export default function App() {
                     setTournamentStatusFilter("UPCOMING");
                     setShowGamesBar(false);
                     const el = document.getElementById("tournaments");
-                    if (el) el.scrollIntoView({ behavior: "smooth" });
+                    if (el) el.scrollIntoView();
                   }}
                 >
                   <span>{t.megaUpcoming}</span>
@@ -5952,7 +5964,7 @@ export default function App() {
                     setTournamentStatusFilter("COMPLETED");
                     setShowGamesBar(false);
                     const el = document.getElementById("tournaments");
-                    if (el) el.scrollIntoView({ behavior: "smooth" });
+                    if (el) el.scrollIntoView();
                   }}
                 >
                   <span>{t.megaCompleted}</span>
@@ -5971,7 +5983,7 @@ export default function App() {
                     setShowGamesBar(false);
                     setActiveNav("team");
                     const el = document.getElementById("teams");
-                    if (el) el.scrollIntoView({ behavior: "smooth" });
+                    if (el) el.scrollIntoView();
                   }}
                 >
                   <span>{t.megaManageTeams}</span>
@@ -5983,7 +5995,7 @@ export default function App() {
                     setShowGamesBar(false);
                     setActiveNav("news");
                     const el = document.getElementById("news");
-                    if (el) el.scrollIntoView({ behavior: "smooth" });
+                    if (el) el.scrollIntoView();
                   }}
                 >
                   <span>{t.megaNews}</span>
@@ -5996,7 +6008,7 @@ export default function App() {
                     onClick={() => {
                       setShowGamesBar(false);
                       const el = document.getElementById("catalog");
-                      if (el) el.scrollIntoView({ behavior: "smooth" });
+                      if (el) el.scrollIntoView();
                     }}
                   >
                     <span>{t.megaCatalog}</span>
@@ -6030,7 +6042,7 @@ export default function App() {
                   }
                   setShowGamesBar(false);
                   const el = document.getElementById("tournaments");
-                  if (el) el.scrollIntoView({ behavior: "smooth" });
+                  if (el) el.scrollIntoView();
                 }}
                 role="button"
                 tabIndex={0}
@@ -6073,14 +6085,13 @@ export default function App() {
       <main className="shell">
         <header className="hero" id="top">
           <div className="hero-content">
-            <span className="eyebrow">{t.heroEyebrow}</span>
-            <h1>{t.heroTitle1}<br /><em>{t.heroTitle2}</em></h1>
+            <h1>{t.heroTitle1} <em>{t.heroTitle2}</em></h1>
             <p>{t.heroDesc}</p>
             <div className="hero-actions">
               <a className="button hero-cta" href="#tournaments">
-                {t.heroCta} <span>↗</span>
+                {t.heroCta} <span aria-hidden="true">↓</span>
               </a>
-              <span className="hero-date">{t.heroDate}</span>
+              <a className="button secondary hero-secondary" href="#teams">{t.navTeam}</a>
             </div>
           </div>
         </header>
@@ -6113,15 +6124,10 @@ export default function App() {
     <section id="tournaments" className="tournament-zone">
       <div className="section-heading">
         <div>
-          <span className="eyebrow">
-            {selectedGameId
-              ? `${t.tournamentsEyebrowGame} ${getLocalizedGameName(games.find((g) => g.game_id === selectedGameId)?.name ?? "", lang).toUpperCase()}`
-              : t.tournamentsEyebrowAll}
-          </span>
           <h2>
             {selectedGameId
               ? `${t.tournamentsHeadingGame} ${getLocalizedGameName(games.find((g) => g.game_id === selectedGameId)?.name ?? "", lang)}`
-              : t.tournamentsHeadingOngoing}
+              : t.tournamentsHeadingAll}
           </h2>
           <p>
             {selectedGameId
@@ -6204,7 +6210,7 @@ export default function App() {
                     setTournamentGameFilter(String(g.game_id));
                     setTournamentPage(0);
                     const el = document.getElementById("tournaments");
-                    if (el) el.scrollIntoView({ behavior: "smooth" });
+                    if (el) el.scrollIntoView();
                   }}
                 >
                   <div className="picker-badge">
@@ -6305,15 +6311,14 @@ export default function App() {
           </button>
         </div>
       )}
-            <div className="tournament-toolbar">
-        <label>{t.allGamesFilter}<select
+      <div className="tournament-toolbar">
+        <label>{t.tcGameLabel}<select
             aria-label="Bộ lọc giải đấu"
             value={tournamentGameFilter}
             onChange={(event) => {
               setTournamentPage(0);
               const val = event.target.value;
               setTournamentGameFilter(val);
-              let nextArea = tournamentAreaFilter;
               if (val) {
                 const found = games.find((g) => String(g.game_id) === val);
                 setSelectedGameId(found ? found.game_id : null);
@@ -6325,32 +6330,30 @@ export default function App() {
                     (a) => String(a.area_id) === tournamentAreaFilter || a.code === tournamentAreaFilter
                   );
                   if (currentAreaObj && !isAreaMatchingGame(currentAreaObj, found)) {
-                    nextArea = "";
                     setTournamentAreaFilter("");
                   }
                 }
               } else {
                 setSelectedGameId(null);
               }
-              void loadTournaments(0, val, tournamentStatusFilter, nextArea);
             }}
           ><option value="">{t.allGamesFilter}</option>{games.map((game) => <option key={game.game_id} value={game.game_id}>{getLocalizedGameName(game.name, lang)}</option>)}</select></label>
-        <label>{t.allStatusesFilter}<select value={tournamentStatusFilter} onChange={(event) => { setTournamentPage(0); setTournamentStatusFilter(event.target.value); void loadTournaments(0, tournamentGameFilter, event.target.value, tournamentAreaFilter); }}><option value="">{t.allStatusesFilter}</option><option value="UPCOMING">{t.statusUpcoming}</option><option value="ONGOING">{t.statusOngoing}</option><option value="COMPLETED">{t.statusCompleted}</option><option value="CANCELLED">{t.statusCancelled}</option></select></label>
-        <label>{t.allAreasFilter}<select value={tournamentAreaFilter} onChange={(event) => { setTournamentPage(0); setTournamentAreaFilter(event.target.value); void loadTournaments(0, tournamentGameFilter, tournamentStatusFilter, event.target.value); }}><option value="">{t.allAreasFilter}</option>{tournamentAvailableAreas.map((area) => <option key={area.area_id} value={area.area_id}>{area.flag ? `${area.flag} ` : ""}{area.code} — {getLocalizedRegionCountry(area.code, area.country ?? area.name, lang)}</option>)}</select></label>
-        <button className="button secondary" onClick={() => void loadTournaments()} disabled={tournamentLoading}>↻ {t.btnRefresh}</button>
+        <label>{t.detailStatus}<select value={tournamentStatusFilter} onChange={(event) => { setTournamentPage(0); setTournamentStatusFilter(event.target.value); }}><option value="">{t.allStatusesFilter}</option><option value="UPCOMING">{t.statusUpcoming}</option><option value="ONGOING">{t.statusOngoing}</option><option value="COMPLETED">{t.statusCompleted}</option><option value="CANCELLED">{t.statusCancelled}</option></select></label>
+        <label>{t.detailArea}<select value={tournamentAreaFilter} onChange={(event) => { setTournamentPage(0); setTournamentAreaFilter(event.target.value); }}><option value="">{t.allAreasFilter}</option>{tournamentAvailableAreas.map((area) => <option key={area.area_id} value={area.area_id}>{area.flag ? `${area.flag} ` : ""}{area.code} — {getLocalizedRegionCountry(area.code, area.country ?? area.name, lang)}</option>)}</select></label>
+        <button className="button secondary" onClick={() => void loadTournaments()} disabled={tournamentLoading}><span aria-hidden="true">↻ </span>{t.btnRefresh}</button>
       </div>
-      {tournamentError && <div className="inline-error"><span>{tournamentError}</span><button className="link-button" onClick={() => void loadTournaments()}>{t.retry}</button></div>}
-      {tournamentLoading && <div className="loading-state"><span className="spinner" /> {t.loadingTournaments}</div>}
-      {!tournamentLoading && !tournamentError && tournaments.length === 0 && <div className="empty-state"><strong>{t.emptyTournamentsTitle}</strong><span>{t.emptyTournamentsSub}</span></div>}
-      <div className="tournament-grid">{tournaments.map((tournament) => {
+      {tournamentError && <div className="inline-error"><span role="alert">{tournamentError}</span><button className="link-button" onClick={() => void loadTournaments()}>{t.retry}</button></div>}
+      {tournamentLoading && <div className="loading-state" role="status"><span className="spinner" aria-hidden="true" /> {t.loadingTournaments}</div>}
+      {!tournamentLoading && !tournamentError && tournaments.length === 0 && <div className="empty-state" role="status"><strong>{t.emptyTournamentsTitle}</strong><span>{t.emptyTournamentsSub}</span></div>}
+      <div className="tournament-grid" aria-busy={tournamentLoading}>{tournaments.map((tournament) => {
         const game = games.find((item) => item.game_id === tournament.game_id);
         const cardGameSlug = getGameCanonicalSlug(game ?? null) || "default";
         const cardGameLogo = getGameLogo(game?.slug || game?.name);
-        return <article className={`tournament-card card-game-${cardGameSlug}`} data-tournament-id={tournament.tournament_id} key={tournament.tournament_id} onClick={() => void viewTournament(tournament.tournament_id)}>
+        return <article className={`tournament-card card-game-${cardGameSlug}`} data-tournament-id={tournament.tournament_id} key={tournament.tournament_id}>
           <div className="card-topline"><span className={`status status-${tournament.status.toLowerCase()}`}>{tournament.status === "UPCOMING" ? t.statusCardUpcoming : tournament.status === "ONGOING" ? t.statusCardOngoing : tournament.status === "COMPLETED" ? t.statusCardCompleted : t.statusCardCancelled}</span><span className="tournament-id">#T{String(tournament.tournament_id).padStart(3, "0")}</span></div>
           <h3>{tournament.name}</h3><p className="game-label">{cardGameLogo && <img src={cardGameLogo} alt="" className="card-game-icon" />}{game ? getLocalizedGameName(game.name, lang) : "Esports"} <span>·</span> {tournament.format.replace("_", " ")}</p>
           <div className="card-meta"><span>{t.cardDatePrefix} {new Date(tournament.start_date).toLocaleDateString(t.locale)}</span><span>{tournament.end_date ? `→ ${new Date(tournament.end_date).toLocaleDateString(t.locale)}` : t.cardOpenEnd}</span></div>
-          <button className="card-link" onClick={(event) => { event.stopPropagation(); void viewTournament(tournament.tournament_id); }}>{t.cardViewDetails}</button>
+          <button type="button" className="card-link" aria-label={`${t.cardViewDetails}: ${tournament.name}`} onClick={() => void viewTournament(tournament.tournament_id)}>{t.cardViewDetails}<span aria-hidden="true">→</span></button>
         </article>;
       })}</div>
       {tournamentTotal > 6 && <div className="pagination"><button className="button secondary" disabled={tournamentPage === 0 || tournamentLoading} onClick={() => setTournamentPage((page) => page - 1)}>← {t.pagePrev}</button><span>{t.pageLabel} {tournamentPage + 1} / {Math.ceil(tournamentTotal / 6)}</span><button className="button secondary" disabled={(tournamentPage + 1) * 6 >= tournamentTotal || tournamentLoading} onClick={() => setTournamentPage((page) => page + 1)}>{t.pageNext} →</button></div>}
@@ -8833,7 +8836,7 @@ export default function App() {
             tabIndex={0}
           >
             <div className="news-thumb-wrap">
-              <img src={article.image} alt={article.title} className="news-thumb-img" />
+              <img src={article.image} alt="" className="news-thumb-img" loading="lazy" decoding="async" />
               <span className={`news-category-badge tag-${article.categorySlug}`}>
                 {article.category}
               </span>
@@ -8865,7 +8868,7 @@ export default function App() {
         }}
         onNavigateSection={(sectionId) => {
           const el = document.getElementById(sectionId);
-          if (el) el.scrollIntoView({ behavior: "smooth" });
+          if (el) el.scrollIntoView();
         }}
         onFilterTournamentsByStatus={(status) => {
           setSelectedGameId(null);
@@ -8874,7 +8877,7 @@ export default function App() {
           setTournamentStatusFilter(status);
           setTournamentPage(0);
           const el = document.getElementById("tournaments");
-          if (el) el.scrollIntoView({ behavior: "smooth" });
+          if (el) el.scrollIntoView();
         }}
         onOpenTournament={(tid) => {
           void viewTournament(tid);
@@ -8882,7 +8885,7 @@ export default function App() {
             const detailEl =
               document.querySelector(".tournament-detail") ??
               document.getElementById("tournaments");
-            if (detailEl) detailEl.scrollIntoView({ behavior: "smooth" });
+            if (detailEl) detailEl.scrollIntoView();
           }, 80);
         }}
         refreshSignal={adminRefreshSignal}

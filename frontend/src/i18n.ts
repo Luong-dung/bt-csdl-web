@@ -28,12 +28,10 @@ export type Translations = {
   navAccount: string;
 
   // Hero
-  heroEyebrow: string;
   heroTitle1: string;
   heroTitle2: string;
   heroDesc: string;
   heroCta: string;
-  heroDate: string;
 
   // Mega Menu
   megaPublisher: string;
@@ -66,9 +64,7 @@ export type Translations = {
   pickerResetBtn: string;
 
   // Tournaments Main
-  tournamentsEyebrowAll: string;
-  tournamentsEyebrowGame: string;
-  tournamentsHeadingOngoing: string;
+  tournamentsHeadingAll: string;
   tournamentsHeadingGame: string;
   tournamentsSubAll: string;
   tournamentsSubGame: string;
@@ -290,12 +286,10 @@ export const TRANSLATIONS: Record<LangCode, Translations> = {
     navLogout: "Đăng xuất",
     navAccount: "Tài khoản",
 
-    heroEyebrow: "THẾ HỆ TRANH TÀI TIẾP THEO",
     heroTitle1: "Khẳng định bản lĩnh.",
     heroTitle2: "Thống trị đấu trường.",
     heroDesc: "Quản lý đội tuyển, khám phá giải đấu và đưa đội của bạn lên đỉnh vinh quang bảng xếp hạng.",
     heroCta: "Khám phá giải đấu",
-    heroDate: "THÁNG 7 — THÁNG 8, 2027",
 
     megaPublisher: "NHÀ PHÁT HÀNH:",
     megaAllPublishers: "Tất cả Nhà phát hành",
@@ -325,9 +319,7 @@ export const TRANSLATIONS: Record<LangCode, Translations> = {
     pickerShowingTournamentsFor: "Đang hiển thị danh sách các giải đấu và bảng đấu cho tựa game này",
     pickerResetBtn: "✕ Xem tất cả tựa game",
 
-    tournamentsEyebrowAll: "HỆ THỐNG GIẢI ĐẤU",
-    tournamentsEyebrowGame: "HỆ THỐNG GIẢI ĐẤU —",
-    tournamentsHeadingOngoing: "Giải đấu đang diễn ra",
+    tournamentsHeadingAll: "Danh sách giải đấu",
     tournamentsHeadingGame: "Giải đấu",
     tournamentsSubAll: "Khám phá lịch thi đấu, theo dõi trạng thái và vận hành giải từ một command center.",
     tournamentsSubGame: "Khám phá các giải đấu, lịch thi đấu và bảng đấu cho tựa game này.",
@@ -340,7 +332,7 @@ export const TRANSLATIONS: Record<LangCode, Translations> = {
     statusCompleted: "Đã kết thúc",
     statusCancelled: "Đã hủy",
     statusCardUpcoming: "SẮP DIỄN RA",
-    statusCardOngoing: "LIVE NOW",
+    statusCardOngoing: "Đang diễn ra",
     statusCardCompleted: "ĐÃ KẾT THÚC",
     statusCardCancelled: "ĐÃ HỦY",
     btnRefresh: "Làm mới",
@@ -538,12 +530,10 @@ export const TRANSLATIONS: Record<LangCode, Translations> = {
     navLogout: "Sign Out",
     navAccount: "Account",
 
-    heroEyebrow: "THE NEXT GENERATION OF COMPETITION",
     heroTitle1: "Build your legacy.",
     heroTitle2: "Own the arena.",
     heroDesc: "Manage teams, discover premier tournaments, and lead your squad to the top of the leaderboards.",
     heroCta: "Explore Tournaments",
-    heroDate: "JULY — AUGUST, 2027",
 
     megaPublisher: "PUBLISHER:",
     megaAllPublishers: "All Publishers",
@@ -573,9 +563,7 @@ export const TRANSLATIONS: Record<LangCode, Translations> = {
     pickerShowingTournamentsFor: "Displaying all active tournaments and brackets for this discipline",
     pickerResetBtn: "✕ View all games",
 
-    tournamentsEyebrowAll: "ARENA CONTROL",
-    tournamentsEyebrowGame: "ARENA CONTROL —",
-    tournamentsHeadingOngoing: "Active Tournaments",
+    tournamentsHeadingAll: "Tournaments",
     tournamentsHeadingGame: "Tournaments",
     tournamentsSubAll: "Discover schedules, track live bracket status, and manage events from a unified command center.",
     tournamentsSubGame: "Discover active tournaments, live matches, and brackets for this discipline.",
@@ -588,7 +576,7 @@ export const TRANSLATIONS: Record<LangCode, Translations> = {
     statusCompleted: "Completed",
     statusCancelled: "Cancelled",
     statusCardUpcoming: "UPCOMING",
-    statusCardOngoing: "LIVE NOW",
+    statusCardOngoing: "Live now",
     statusCardCompleted: "COMPLETED",
     statusCardCancelled: "CANCELLED",
     btnRefresh: "Refresh",
@@ -786,12 +774,10 @@ export const TRANSLATIONS: Record<LangCode, Translations> = {
     navLogout: "로그아웃",
     navAccount: "계정",
 
-    heroEyebrow: "차세대 e스포츠 경쟁",
     heroTitle1: "당신의 전설을 쓰다.",
     heroTitle2: "전장을 지배하라.",
     heroDesc: "팀을 관리하고, 최고의 대회를 탐색하여 팀을 순위표 정상으로 이끄세요.",
     heroCta: "토너먼트 탐색",
-    heroDate: "2027년 7월 — 8월",
 
     megaPublisher: "퍼블리셔:",
     megaAllPublishers: "모든 퍼블리셔",
@@ -821,9 +807,7 @@ export const TRANSLATIONS: Record<LangCode, Translations> = {
     pickerShowingTournamentsFor: "이 종목에 등록된 모든 토너먼트 및 대진표를 표시합니다",
     pickerResetBtn: "✕ 모든 게임 보기",
 
-    tournamentsEyebrowAll: "아레나 컨트롤",
-    tournamentsEyebrowGame: "아레나 컨트롤 —",
-    tournamentsHeadingOngoing: "진행 중인 토너먼트",
+    tournamentsHeadingAll: "토너먼트 목록",
     tournamentsHeadingGame: "토너먼트",
     tournamentsSubAll: "통합 사령부에서 경기 일정을 확인하고, 실시간 상태를 추적하며 대회를 운영하세요.",
     tournamentsSubGame: "이 종목의 공식 토너먼트, 경기 일정 및 대진표를 확인하세요.",
@@ -836,7 +820,7 @@ export const TRANSLATIONS: Record<LangCode, Translations> = {
     statusCompleted: "종료됨",
     statusCancelled: "취소됨",
     statusCardUpcoming: "개최 예정",
-    statusCardOngoing: "LIVE NOW",
+    statusCardOngoing: "진행 중",
     statusCardCompleted: "종료됨",
     statusCardCancelled: "취소됨",
     btnRefresh: "새로고침",
@@ -1034,12 +1018,10 @@ export const TRANSLATIONS: Record<LangCode, Translations> = {
     navLogout: "ログアウト",
     navAccount: "アカウント",
 
-    heroEyebrow: "次世代のeスポーツ競技",
     heroTitle1: "伝説を築け。",
     heroTitle2: "アリーナを支配せよ。",
     heroDesc: "チームを管理し、公式トーナメントに挑み、ランキングの頂点を目指しましょう。",
     heroCta: "大会を探す",
-    heroDate: "2027年7月 — 8月",
 
     megaPublisher: "パブリッシャー:",
     megaAllPublishers: "すべてのパブリッシャー",
@@ -1069,9 +1051,7 @@ export const TRANSLATIONS: Record<LangCode, Translations> = {
     pickerShowingTournamentsFor: "このタイトルの公式大会およびトーナメント表を表示中",
     pickerResetBtn: "✕ すべてのゲームを表示",
 
-    tournamentsEyebrowAll: "アリーナコントロール",
-    tournamentsEyebrowGame: "アリーナコントロール —",
-    tournamentsHeadingOngoing: "開催中のトーナメント",
+    tournamentsHeadingAll: "大会一覧",
     tournamentsHeadingGame: "大会",
     tournamentsSubAll: "統一コマンドセンターから日程を確認し、進行状況を追跡・運営します。",
     tournamentsSubGame: "このタイトルの公式大会、試合日程、対戦表をご覧ください。",
@@ -1084,7 +1064,7 @@ export const TRANSLATIONS: Record<LangCode, Translations> = {
     statusCompleted: "終了",
     statusCancelled: "中止",
     statusCardUpcoming: "開催予定",
-    statusCardOngoing: "LIVE NOW",
+    statusCardOngoing: "開催中",
     statusCardCompleted: "終了",
     statusCardCancelled: "中止",
     btnRefresh: "更新",
@@ -1282,12 +1262,10 @@ export const TRANSLATIONS: Record<LangCode, Translations> = {
     navLogout: "退出",
     navAccount: "账户",
 
-    heroEyebrow: "次世代电竞赛事",
     heroTitle1: "铸就传奇。",
     heroTitle2: "主宰赛场。",
     heroDesc: "管理战队、探索顶尖锦标赛，带领你的队伍登上积分榜巅峰。",
     heroCta: "探索赛事",
-    heroDate: "2027年7月 — 8月",
 
     megaPublisher: "游戏厂商:",
     megaAllPublishers: "全部游戏厂商",
@@ -1317,9 +1295,7 @@ export const TRANSLATIONS: Record<LangCode, Translations> = {
     pickerShowingTournamentsFor: "正在展示该项目的全部锦标赛与赛程安排",
     pickerResetBtn: "✕ 查看所有游戏",
 
-    tournamentsEyebrowAll: "赛场控制中心",
-    tournamentsEyebrowGame: "赛场控制中心 —",
-    tournamentsHeadingOngoing: "正在进行的锦标赛",
+    tournamentsHeadingAll: "赛事列表",
     tournamentsHeadingGame: "锦标赛",
     tournamentsSubAll: "从统一控制台查看赛程日历、追踪实时对阵与赛事运转。",
     tournamentsSubGame: "探索该项目的官方锦标赛、赛程安排与淘汰赛对阵图。",
@@ -1332,7 +1308,7 @@ export const TRANSLATIONS: Record<LangCode, Translations> = {
     statusCompleted: "已结束",
     statusCancelled: "已取消",
     statusCardUpcoming: "即将开赛",
-    statusCardOngoing: "LIVE NOW",
+    statusCardOngoing: "进行中",
     statusCardCompleted: "已完赛",
     statusCardCancelled: "已取消",
     btnRefresh: "刷新",
