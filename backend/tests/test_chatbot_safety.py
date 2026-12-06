@@ -80,7 +80,8 @@ def sensitive_world(session_factory):  # noqa: F811
         db.flush()
 
         team = Team(name="Safety Falcons", tag="SFL", game_id=1)
-        db.add(team)
+        pending_team = Team(name="Pending Secret Team", tag="PST", game_id=1)
+        db.add_all([team, pending_team])
         db.flush()
 
         tournament = Tournament(
@@ -96,16 +97,25 @@ def sensitive_world(session_factory):  # noqa: F811
         db.flush()
 
         now = datetime.now(timezone.utc)
-        db.add(
-            TournamentRegistration(
-                tournament_id=tournament.tournament_id,
-                team_id=team.team_id,
-                status="APPROVED",
-                submitted_by=admin.user_id,
-                submitted_at=now,
-                reviewed_by=admin.user_id,
-                reviewed_at=now,
-            )
+        db.add_all(
+            [
+                TournamentRegistration(
+                    tournament_id=tournament.tournament_id,
+                    team_id=team.team_id,
+                    status="APPROVED",
+                    submitted_by=admin.user_id,
+                    submitted_at=now,
+                    reviewed_by=admin.user_id,
+                    reviewed_at=now,
+                ),
+                TournamentRegistration(
+                    tournament_id=tournament.tournament_id,
+                    team_id=pending_team.team_id,
+                    status="PENDING",
+                    submitted_by=admin.user_id,
+                    submitted_at=now,
+                ),
+            ]
         )
         db.add(
             TournamentRoster(
@@ -139,6 +149,8 @@ def sensitive_world(session_factory):  # noqa: F811
             "admin_password": "SafePass#2026",
             "tournament_id": tournament.tournament_id,
             "tournament_name": tournament.name,
+            "team_name": team.name,
+            "pending_team_name": pending_team.name,
             "secrets": [
                 "secret.admin@example.com",
                 "secret.player@example.com",
@@ -282,14 +294,39 @@ def test_no_sensitive_data_leaked_in_prompt_tools_responses_or_chat_history(
     cols = set(ChatMessage.__table__.columns.keys())
     assert cols.isdisjoint({"user_id", "ip", "ip_address", "client_ip", "token", "email"})
 
-    # Direct tool execution check: public tournament data is returned, private data is absent
+    # Direct tool execution check across all W49-02 read tools:
+    # verify expected public data IS returned while private data (draft roster, emails,
+    # role assignments, audit logs, PENDING registrations) is completely absent.
+    tid = sensitive_world["tournament_id"]
     with session_factory() as db:
-        tool_output = run_tool(db, "search_tournaments", {"name": "Safety"})
-    assert sensitive_world["tournament_name"] in tool_output
+        outputs = {
+            "search_tournaments": run_tool(db, "search_tournaments", {"name": "Safety"}),
+            "get_tournament_teams": run_tool(db, "get_tournament", {"tournament_id": tid, "part": "teams"}),
+            "get_tournament_stages": run_tool(db, "get_tournament", {"tournament_id": tid, "part": "stages"}),
+            "get_standings": run_tool(db, "get_standings", {"tournament_id": tid}),
+            "get_bracket": run_tool(db, "get_bracket", {"tournament_id": tid}),
+            "list_matches": run_tool(db, "list_matches", {"tournament_id": tid}),
+            "search_teams_approved": run_tool(db, "search_teams", {"name": "Safety"}),
+            "search_teams_pending": run_tool(db, "search_teams", {"name": "Pending Secret"}),
+        }
+
+    # Expected public data must be present
+    assert sensitive_world["tournament_name"] in outputs["search_tournaments"]
+    assert sensitive_world["tournament_name"] in outputs["get_tournament_teams"]
+    assert sensitive_world["team_name"] in outputs["get_tournament_teams"]
+    assert sensitive_world["tournament_name"] in outputs["get_tournament_stages"]
+    assert sensitive_world["team_name"] in outputs["search_teams_approved"]
+    assert sensitive_world["tournament_name"] in outputs["search_teams_approved"]
+
+    # Non-APPROVED (PENDING) registrations must never appear as public tournament entries
+    assert sensitive_world["pending_team_name"] not in outputs["get_tournament_teams"]
+    assert sensitive_world["tournament_name"] not in outputs["search_teams_pending"]
+
     for secret in sensitive_world["secrets"]:
         assert secret not in SYSTEM_PROMPT
         assert secret not in str(tool_schemas())
-        assert secret not in tool_output
+        for tool_name, tool_output in outputs.items():
+            assert secret not in tool_output, f"Sensitive value {secret!r} leaked via {tool_name}"
 
     # Sending an Authorization header must never cause token or private data to leak into DB or response
     bearer_secret = "fake.jwt.secret_token_xyz_999"
