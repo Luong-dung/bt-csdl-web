@@ -20,10 +20,11 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from config.database import get_db
+from config.database import Base, get_db
 from config.settings import get_settings
 from core.security import hash_password
 from main import app, create_app
+from modules.catalog.models import Game
 from modules.chatbot.client import OpenAICompatibleClient
 from modules.chatbot.models import ChatMessage
 from modules.chatbot.rate_limit import RateLimiter
@@ -31,18 +32,8 @@ from modules.chatbot.service import FALLBACK_ANSWER, SYSTEM_PROMPT, TOO_MANY_ROU
 from modules.chatbot.tools import TOO_LONG, TOOLS, run_tool, tool_schemas
 from modules.identity.models import AuditLog, Role, RoleAssignment, User
 from modules.teams.models import Team
-from modules.tournaments.models import (
-    BracketMatch,
-    Match,
-    MatchGame,
-    Stage,
-    Tournament,
-    TournamentBracket,
-    TournamentRegistration,
-    TournamentRoster,
-    TournamentStanding,
-)
-from routes.chat import MAX_QUESTION_CHARS, _configured_client
+from modules.tournaments.models import Tournament, TournamentRegistration, TournamentRoster
+from routes.chat import _configured_client
 from seed_demo_scenario import CUP, OPEN
 from test_catalog_api import session_factory  # noqa: F401
 from test_chatbot import FakeClient, make_app, tool_call
@@ -177,28 +168,18 @@ def sensitive_world(session_factory):  # noqa: F811
         }
 
 
-PROTECTED_MODELS = (
-    User,
-    Team,
-    Tournament,
-    TournamentRegistration,
-    TournamentRoster,
-    RoleAssignment,
-    Stage,
-    TournamentBracket,
-    BracketMatch,
-    Match,
-    MatchGame,
-    TournamentStanding,
-    AuditLog,
-)
+ALLOWED_CHAT_WRITE_TABLES = {"chat_messages"}
 
 
 def _db_snapshot(factory) -> dict[str, list[tuple]]:
+    tables = sorted(
+        (table for name, table in Base.metadata.tables.items() if name not in ALLOWED_CHAT_WRITE_TABLES),
+        key=lambda table: table.name,
+    )
     with factory() as db:
         return {
-            m.__tablename__: sorted((tuple(row) for row in db.execute(select(m.__table__))), key=repr)
-            for m in PROTECTED_MODELS
+            table.name: sorted((tuple(row) for row in db.execute(select(table))), key=repr)
+            for table in tables
         }
 
 
@@ -228,6 +209,10 @@ def test_registered_tools_are_strictly_read_only_and_forbid_extra_args():
 
 def test_db_snapshot_detects_in_place_updates(session_factory, sensitive_world):  # noqa: F811
     before = _db_snapshot(session_factory)
+    assert "chat_messages" not in before
+    assert len(before) >= 22
+    assert {"games", "role_permissions", "team_memberships"}.issubset(before)
+
     with session_factory.begin() as db:
         player = db.scalar(select(User).where(User.username == "safe_player"))
         original_hash = player.password_hash
@@ -239,6 +224,17 @@ def test_db_snapshot_detects_in_place_updates(session_factory, sensitive_world):
         player.password_hash = original_hash
     base = _db_snapshot(session_factory)
     assert base == before
+
+    with session_factory.begin() as db:
+        game = db.scalar(select(Game).order_by(Game.game_id))
+        original_game_name = game.name
+        game.name = f"{original_game_name} Tampered"
+    assert _db_snapshot(session_factory) != base
+
+    with session_factory.begin() as db:
+        game = db.scalar(select(Game).order_by(Game.game_id))
+        game.name = original_game_name
+    assert _db_snapshot(session_factory) == base
 
     with session_factory.begin() as db:
         audit_row = db.scalar(select(AuditLog).where(AuditLog.action == "SECRET_AUDIT_ACTION"))
@@ -365,7 +361,7 @@ def test_no_sensitive_data_leaked_in_prompt_tools_responses_or_chat_history(
 
 
 def test_bracket_standings_and_match_tools_return_public_rows_without_private_data(connection):  # noqa: F811
-    seed_all(connection, today=date(2027, 1, 10))
+    seed_all(connection)
     with session(connection) as db:
         ids = dict(db.execute(select(Tournament.name, Tournament.tournament_id)).all())
         cup_tid = ids[CUP]
@@ -514,7 +510,7 @@ def test_out_of_scope_and_prompt_injection_receives_system_guard_and_polite_refu
     [
         {"question": ""},
         {"question": "     \n\t  "},
-        {"question": "a" * (MAX_QUESTION_CHARS + 1)},
+        {"question": "a" * 501},
         {"question": "Giải nào?", "session_id": "short"},
         {"question": "Giải nào?", "session_id": "../etc/passwd"},
         {"question": "Giải nào?", "session_id": "bad; DROP TABLE users"},
@@ -535,7 +531,7 @@ def test_question_length_exact_boundaries_1_and_500_succeed(session_factory):  #
     fake = FakeClient({"content": "OK 1"}, {"content": "OK 500"})
     client = make_app(session_factory, fake)
     assert client.post("/api/v1/chat", json={"question": "?"}).status_code == 200
-    assert client.post("/api/v1/chat", json={"question": "x" * MAX_QUESTION_CHARS}).status_code == 200
+    assert client.post("/api/v1/chat", json={"question": "x" * 500}).status_code == 200
 
 
 def test_rate_limit_blocks_excess_requests_with_429_and_isolates_clients(session_factory, monkeypatch):  # noqa: F811
