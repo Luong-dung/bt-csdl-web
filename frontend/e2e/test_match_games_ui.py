@@ -38,6 +38,9 @@ def test_referee_game_scores_and_public_results_at_390px(
     form.get_by_label("Nhập điểm từng ván").check()
     series_first = form.locator('[name="score_team1"]')
     series_second = form.locator('[name="score_team2"]')
+    series_first.fill("5")
+    series_second.fill("0")
+    expect(form.get_by_text("Điểm từng ván chỉ hỗ trợ tối đa BO7")).to_be_visible()
     for wins, losses in ((1, 0), (3, 2), (4, 3), (2, 1)):
         series_first.fill(str(wins))
         series_second.fill(str(losses))
@@ -79,11 +82,12 @@ def test_referee_game_scores_and_public_results_at_390px(
         page.route(f"{url}/match-games", lambda route: reads.append(route), times=1)
         save.click()
         wait_for_held_request(page, reads)
-        node = page.get_by_test_id(f"bracket-node-{mid}")
-        expect(node.get_by_text("Đang tải điểm từng ván…")).to_be_visible()
+        bracket_status = page.get_by_test_id("bracket-game-scores-status")
+        expect(bracket_status).to_contain_text("Đang tải điểm từng ván…")
         reads[0].fulfill(status=503, json={"detail": "Tạm thời quá tải"})
-        expect(node.get_by_role("alert")).to_contain_text("Không tải được điểm từng ván")
-        node.get_by_role("button", name="Thử lại").click()
+        expect(bracket_status).to_contain_text("Không tải được điểm từng ván")
+        expect(page.locator('[role="alert"]').filter(has_text="Không tải được điểm từng ván")).to_have_count(1)
+        bracket_status.get_by_role("button", name="Thử lại").click()
     else:
         # Same series score, different game scores: the saved result must win the race.
         scores = [(11, 5), (3, 11), (11, 7)]
@@ -113,3 +117,80 @@ def test_referee_game_scores_and_public_results_at_390px(
     open_tournament(page, str(tid), ctx["tournament_name"])
     check_both_views()
     expect(page.get_by_test_id(f"{source}-result-btn-{mid}")).to_have_count(0)
+
+
+def test_bracket_game_scores_stay_open_when_filtering_or_paginating_matches(
+    page: Page, api_base_url: str, demo_password: str
+):
+    ctx = _setup_bracket_tournament(
+        page, api_base_url, demo_password, team_count=4, stage_names=("Group", "Playoffs")
+    )
+    tid, token = ctx["tournament_id"], ctx["organizer_token"]
+    url = f"{api_base_url}/tournaments/{tid}"
+    group_stage_id = ctx["stages"][0]["stage_id"]
+    playoff_stage_id = ctx["stages"][1]["stage_id"]
+    bracket = _create_bracket_via_api(
+        page, api_base_url, token, tid, playoff_stage_id, [team["team_id"] for team in ctx["teams"]]
+    )
+    first_match = next(item["match"] for item in bracket["matches"] if item["round_index"] == 1)
+    mid = first_match["match_id"]
+    for i in range(8):
+        _api_request(
+            page,
+            "POST",
+            f"{url}/matches",
+            token=token,
+            data={
+                "stage_id": group_stage_id,
+                "round_no": i + 1,
+                "team1_id": ctx["teams"][0]["team_id"],
+                "team2_id": ctx["teams"][1]["team_id"],
+            },
+        )
+    _api_request(page, "POST", f"{url}/status", token=token, data={"status": "ONGOING"})
+    _api_request(page, "POST", f"{url}/matches/{mid}/status", token=token, data={"status": "ONGOING"})
+    scores = [(13, 8), (7, 13), (13, 10)]
+    _api_request(
+        page,
+        "PUT",
+        f"{url}/matches/{mid}/result",
+        token=token,
+        data={
+            "score_team1": 2,
+            "score_team2": 1,
+            "games": [{"score_team1": a, "score_team2": b} for a, b in scores],
+        },
+    )
+
+    match_games_requests: list[str] = []
+    page.on(
+        "request",
+        lambda req: match_games_requests.append(req.url) if req.url.endswith(f"/tournaments/{tid}/match-games") else None,
+    )
+
+    open_tournament(page, str(tid), ctx["tournament_name"])
+    bracket_node = page.get_by_test_id(f"bracket-node-{mid}")
+    bracket_details = bracket_node.locator("details.game-score-details")
+    bracket_details.get_by_text("Điểm từng ván (3)", exact=True).click()
+    expect(bracket_details).to_have_attribute("open", "")
+    expect(bracket_node.get_by_role("table", name=f"Điểm từng ván trận {mid}")).to_be_visible()
+    assert len(match_games_requests) == 1
+
+    # Filtering the match list must keep bracket game details open without flashing "Đang tải..." or re-fetching.
+    page.get_by_label("Lọc theo trạng thái trận").select_option("PENDING")
+    expect(page.get_by_test_id(f"match-card-{mid}")).to_have_count(0)
+    expect(page.get_by_text("Đang tải điểm từng ván…")).to_have_count(0)
+    expect(bracket_details).to_have_attribute("open", "")
+    expect(bracket_node.get_by_role("table", name=f"Điểm từng ván trận {mid}")).to_be_visible()
+    assert len(match_games_requests) == 1
+
+    # Clearing filter and switching to page 2 of matches must also keep bracket details open without loading flash.
+    page.get_by_test_id("matches-filters").get_by_role("button", name="Xóa bộ lọc").click()
+    pagination = page.get_by_test_id("matches-pagination")
+    expect(pagination).to_be_visible()
+    pagination.get_by_role("button").nth(1).click()
+    expect(pagination).to_contain_text("Trang 2 / 2")
+    expect(page.get_by_text("Đang tải điểm từng ván…")).to_have_count(0)
+    expect(bracket_details).to_have_attribute("open", "")
+    expect(bracket_node.get_by_role("table", name=f"Điểm từng ván trận {mid}")).to_be_visible()
+    assert len(match_games_requests) == 1

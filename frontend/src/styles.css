@@ -3341,6 +3341,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--fantasy-lilac); 
 .game-score-table input { min-width: 0; min-height: 44px; text-align: center; }
 .game-score-details summary { padding: 12px 0; min-height: 44px; cursor: pointer; }
 .game-score-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.game-scores-section-status { margin: 0 0 12px; }
 
 .match-winner-preview {
   padding: 10px 12px;

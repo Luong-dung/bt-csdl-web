@@ -108,7 +108,13 @@ export function MatchResultForm({ matchId, team1, team2, source, saving, canSubm
             </tr>
           ))}</tbody>
         </table>
-      ) : <p className="small-text">Nhập tỉ số trận để mở các ván. Đội thắng có từ 1 đến 4 ván thắng (BO1–BO7).</p>)}
+      ) : (
+        <p className="small-text">
+          {bestOf > 7
+            ? "Điểm từng ván chỉ hỗ trợ tối đa BO7 (tối đa 4 ván thắng)."
+            : "Nhập tỉ số trận để mở các ván. Đội thắng có từ 1 đến 4 ván thắng (BO1–BO7)."}
+        </p>
+      ))}
       <div className="form-actions">
         <button type="submit" className="button small" disabled={saving || !canSubmit}>
           {saving ? "Đang lưu..." : "Xác nhận & Lưu kết quả"}

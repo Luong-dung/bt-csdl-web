@@ -8,7 +8,7 @@ import {
 } from "./AdminDashboardSection";
 import { ChatOpenTarget, ChatWidget } from "./ChatWidget";
 import { MatchResultForm, type ResultPayload } from "./MatchResultForm";
-import { MatchGameScores, useMatchGames } from "./MatchGameScores";
+import { MatchGameScores, MatchGameScoresStatus, useMatchGames } from "./MatchGameScores";
 import "./styles.css";
 
 type User = { id: number; username: string; email?: string; role: string };
@@ -874,10 +874,19 @@ export default function App() {
   const [scoringSource, setScoringSource] = useState<"bracket" | "list" | null>(null);
 
   const [matches, setMatches] = useState<MatchItem[]>([]);
+  const completedBracketMatchCount = useMemo(
+    () => bracketData?.matches.filter((node) => node.match.status === "COMPLETED" && node.match.result !== null).length ?? 0,
+    [bracketData]
+  );
+  const completedListMatchCount = useMemo(
+    () => matches.filter((match) => match.status === "COMPLETED" && match.result !== null).length,
+    [matches]
+  );
   const completedMatchIds = useMemo(() => {
-    const visible = [...matches, ...(bracketData?.matches.map(node => node.match) ?? [])];
-    return [...new Set(visible.filter(match => match.status === "COMPLETED").map(match => match.match_id))]
-      .sort((a, b) => a - b).join(",");
+    const visible = [...matches, ...(bracketData?.matches.map((node) => node.match) ?? [])];
+    return [...new Set(visible.filter((match) => match.status === "COMPLETED").map((match) => match.match_id))].sort(
+      (a, b) => a - b
+    );
   }, [matches, bracketData]);
   const gameScores = useMatchGames(API, selectedTournament?.tournament_id, completedMatchIds);
   const [matchesTotal, setMatchesTotal] = useState(0);
@@ -7350,6 +7359,12 @@ export default function App() {
               ) : null
             ) : (
               <>
+                <MatchGameScoresStatus
+                  scores={gameScores}
+                  visible={completedBracketMatchCount > 0}
+                  section="bracket"
+                  announce
+                />
                 <div className="bracket-tree-scroll" data-testid="bracket-tree-scroll">
                   <div className="bracket-tree" data-testid="bracket-tree">
                     {Array.from({ length: bracketData.round_count }, (_, idx) => idx + 1).map((roundIdx) => {
@@ -8030,6 +8045,12 @@ export default function App() {
             </p>
           ) : (
             <>
+              <MatchGameScoresStatus
+                scores={gameScores}
+                visible={completedListMatchCount > 0}
+                section="matches"
+                announce={completedBracketMatchCount === 0}
+              />
               <div className="match-list" data-testid="match-list">
                 {matches.map((match) => {
                   const isEditing = editingMatchId === match.match_id && editingSource !== "bracket";
