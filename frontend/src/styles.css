@@ -3294,6 +3294,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--fantasy-lilac); 
 }
 
 .match-inline-result-form {
+  grid-template-columns: minmax(0, 1fr);
   margin-top: 14px;
   padding: 14px 16px;
   background: rgba(15, 23, 42, 0.72);
@@ -3308,10 +3309,39 @@ input:focus, select:focus, textarea:focus { border-color: var(--fantasy-lilac); 
 
 .match-result-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   gap: 12px;
   margin-bottom: 12px;
 }
+
+.match-result-grid label { min-width: 0; overflow-wrap: anywhere; }
+.game-score-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.game-score-toggle input { width: 18px; height: 18px; margin: 0; }
+.game-score-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.game-score-table caption { padding-bottom: 8px; text-align: left; font-weight: 700; }
+.game-score-table th, .game-score-table td {
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--line);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.game-score-table th:first-child { width: 3em; text-align: left; }
+.game-score-table input { min-width: 0; min-height: 44px; text-align: center; }
+.game-score-details summary { padding: 12px 0; min-height: 44px; cursor: pointer; }
+.game-score-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.game-scores-section-status { margin: 0 0 12px; }
 
 .match-winner-preview {
   padding: 10px 12px;
