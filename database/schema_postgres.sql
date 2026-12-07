@@ -41,6 +41,7 @@ CREATE TABLE role_assignments (
 );
 CREATE UNIQUE INDEX uq_role_assignments_active ON role_assignments
     (user_id, role_id, scope_type, coalesce(scope_id, 0)) WHERE revoked_at IS NULL;
+CREATE INDEX ix_role_assignments_scope ON role_assignments (scope_type, scope_id, role_id);
 CREATE TABLE audit_logs (
     log_id SERIAL PRIMARY KEY,
     user_id INT REFERENCES users(user_id) ON DELETE SET NULL,
@@ -55,6 +56,8 @@ CREATE TABLE audit_logs (
 CREATE INDEX ix_audit_logs_tournament_log ON audit_logs (tournament_id, log_id);
 CREATE INDEX ix_audit_logs_resource_log ON audit_logs (resource, resource_id, log_id);
 CREATE INDEX ix_audit_logs_user_log ON audit_logs (user_id, log_id);
+CREATE INDEX ix_audit_logs_action_log ON audit_logs (action, log_id);
+CREATE INDEX ix_audit_logs_created_at_log ON audit_logs (created_at, log_id);
 CREATE TABLE publishers (
     publisher_id SERIAL PRIMARY KEY,
     name VARCHAR(120) NOT NULL UNIQUE
@@ -122,6 +125,9 @@ CREATE TABLE tournaments (
     CONSTRAINT ck_tournaments_dates CHECK (end_date IS NULL OR end_date >= start_date),
     CONSTRAINT ck_tournaments_roster_lock CHECK (roster_locked_at IS NOT NULL OR roster_locked_by IS NULL)
 );
+CREATE INDEX ix_tournaments_start_id ON tournaments (start_date, tournament_id);
+CREATE INDEX ix_tournaments_status_start_id ON tournaments (status, start_date, tournament_id);
+CREATE INDEX ix_tournaments_game_start_id ON tournaments (game_id, start_date, tournament_id);
 CREATE TABLE tournament_registrations (
     registration_id SERIAL PRIMARY KEY,
     tournament_id INT NOT NULL REFERENCES tournaments(tournament_id) ON DELETE CASCADE,
@@ -179,6 +185,7 @@ CREATE TABLE matches (
 CREATE INDEX ix_matches_tournament_stage ON matches (tournament_id, stage_id, round_no, match_id);
 CREATE INDEX ix_matches_team1 ON matches (team1_id);
 CREATE INDEX ix_matches_team2 ON matches (team2_id);
+CREATE INDEX ix_matches_status_scheduled_id ON matches (status, scheduled_at, match_id);
 CREATE TABLE tournament_rosters (
     roster_id SERIAL PRIMARY KEY,
     tournament_id INT NOT NULL REFERENCES tournaments(tournament_id) ON DELETE CASCADE,
