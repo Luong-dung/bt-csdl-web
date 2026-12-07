@@ -30,6 +30,9 @@ class Tournament(Base):
         CheckConstraint("end_date IS NULL OR end_date >= start_date", name="ck_tournaments_dates"),
         CheckConstraint("roster_locked_at IS NOT NULL OR roster_locked_by IS NULL",
                         name="ck_tournaments_roster_lock"),
+        Index("ix_tournaments_start_id", "start_date", "tournament_id"),
+        Index("ix_tournaments_status_start_id", "status", "start_date", "tournament_id"),
+        Index("ix_tournaments_game_start_id", "game_id", "start_date", "tournament_id"),
     )
 
 
@@ -109,6 +112,7 @@ class Match(Base):
         Index("ix_matches_tournament_stage", "tournament_id", "stage_id", "round_no", "match_id"),
         Index("ix_matches_team1", "team1_id"),
         Index("ix_matches_team2", "team2_id"),
+        Index("ix_matches_status_scheduled_id", "status", "scheduled_at", "match_id"),
         UniqueConstraint('match_id', 'tournament_id', 'stage_id', name='uq_matches_bracket_identity'),
     )
 

@@ -67,6 +67,7 @@ class RoleAssignment(Base):
         Index("uq_role_assignments_active", "user_id", "role_id", "scope_type",
               sa_func.coalesce(scope_id, 0), unique=True,
               postgresql_where=text("revoked_at IS NULL"), sqlite_where=text("revoked_at IS NULL")),
+        Index("ix_role_assignments_scope", "scope_type", "scope_id", "role_id"),
     )
 
 class AuditLog(Base):
@@ -88,4 +89,6 @@ class AuditLog(Base):
         Index("ix_audit_logs_tournament_log", "tournament_id", "log_id"),
         Index("ix_audit_logs_resource_log", "resource", "resource_id", "log_id"),
         Index("ix_audit_logs_user_log", "user_id", "log_id"),
+        Index("ix_audit_logs_action_log", "action", "log_id"),
+        Index("ix_audit_logs_created_at_log", "created_at", "log_id"),
     )
