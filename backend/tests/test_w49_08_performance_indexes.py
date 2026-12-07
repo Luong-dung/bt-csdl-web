@@ -1,6 +1,7 @@
 """W49-08: Verify performance indexes exist on SQLite/PostgreSQL, round-trip via Alembic, and match planner queries."""
 
 import json
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,9 @@ from alembic.config import Config
 from sqlalchemy import inspect, text
 
 import main  # noqa: F401  (register all SQLAlchemy models on Base.metadata for SQLite create_all)
+from modules.catalog.models import CompetitionArea, Game
+from modules.identity.models import AuditLog, Role, User
+from modules.tournaments.models import Stage, Tournament, TournamentBracket
 from scripts import benchmark_bigdata_queries as bench
 
 pytestmark = pytest.mark.postgres
@@ -180,3 +184,129 @@ def test_compare_reports_rejects_mismatched_params_or_row_counts(tmp_path):
     after_path.write_text(json.dumps(bad_rows), encoding="utf-8")
     with pytest.raises(ValueError, match="row count mismatch"):
         bench.compare_reports(before_path, after_path)
+
+
+def test_prepare_sparse_audit_requires_explicit_opt_in():
+    with pytest.raises(SystemExit, match="--confirm-mutate-benchmark-db"):
+        bench.prepare_sparse_audit_cohort(
+            "postgresql://localhost/esports_tournament_bigdata",
+            "esports_tournament_bigdata",
+            allow_non_bigdata=False,
+            confirm_mutate=False,
+        )
+
+
+def test_benchmark_measure_succeeds_under_read_only_transaction_on_postgres(request):
+    if not request.config.getoption("--postgres"):
+        pytest.skip("PostgreSQL read-only benchmark smoke test; run with --postgres -m postgres")
+
+    factory = request.getfixturevalue("postgres_session_factory")
+    conn = factory.kw["bind"]
+
+    with factory.begin() as db:
+        role_user = db.query(Role).filter(Role.role_name == "VIEWER").one()
+        game = db.query(Game).order_by(Game.game_id.asc()).first()
+        area = db.query(CompetitionArea).order_by(CompetitionArea.area_id.asc()).first()
+        assert game is not None and area is not None
+
+        user = User(
+            role_id=role_user.role_id,
+            username="bench_ro_user",
+            password_hash="not-a-real-hash",
+            email="bench_ro_user@example.invalid",
+            real_name="Bench ReadOnly",
+        )
+        db.add(user)
+        db.flush()
+
+        t_completed = Tournament(
+            game_id=game.game_id,
+            area_id=area.area_id,
+            name="Bench Completed",
+            format="SINGLE_ELIM",
+            start_date=date(2026, 11, 1),
+            end_date=date(2026, 11, 5),
+            status="COMPLETED",
+        )
+        t_ongoing = Tournament(
+            game_id=game.game_id,
+            area_id=area.area_id,
+            name="Bench Ongoing",
+            format="SINGLE_ELIM",
+            start_date=date(2026, 12, 1),
+            end_date=date(2026, 12, 10),
+            status="ONGOING",
+        )
+        db.add_all([t_completed, t_ongoing])
+        db.flush()
+
+        s_completed = Stage(tournament_id=t_completed.tournament_id, name="Main", sequence_order=1)
+        s_ongoing = Stage(tournament_id=t_ongoing.tournament_id, name="Main", sequence_order=1)
+        db.add_all([s_completed, s_ongoing])
+        db.flush()
+
+        db.add_all(
+            [
+                TournamentBracket(
+                    tournament_id=t_completed.tournament_id,
+                    stage_id=s_completed.stage_id,
+                    team_count=2,
+                    round_count=1,
+                    team_order=[1, 2],
+                    created_by=user.user_id,
+                ),
+                TournamentBracket(
+                    tournament_id=t_ongoing.tournament_id,
+                    stage_id=s_ongoing.stage_id,
+                    team_count=2,
+                    round_count=1,
+                    team_order=[1, 2],
+                    created_by=user.user_id,
+                ),
+                AuditLog(
+                    user_id=user.user_id,
+                    tournament_id=t_completed.tournament_id,
+                    action="MATCH_RESULT_SUBMITTED",
+                    resource="match",
+                    created_at=datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc),
+                ),
+            ]
+        )
+
+    # 1) Without sparse cohort: strictly read-only transaction skips sparse queries without SQLSTATE 25006.
+    with conn.begin_nested():
+        conn.execute(text("SET LOCAL transaction_read_only = on"))
+        report = bench.measure_connection(conn, db_name="esports_tournament_bigdata", runs=1)
+        assert set(report["skipped_queries"]) == set(bench.SPARSE_AUDIT_QUERY_KEYS)
+        assert len(report["queries"]) == len(bench.build_queries()) - len(bench.SPARSE_AUDIT_QUERY_KEYS)
+        assert "tournaments_count_all" in report["queries"]
+        assert "audit_count_action_empty" in report["queries"]
+        with pytest.raises(RuntimeError, match="prepare-sparse-audit"):
+            bench.measure_connection(
+                conn, db_name="esports_tournament_bigdata", runs=1, require_sparse_audit=True
+            )
+
+    # 2) Once sparse cohort exists on a benchmark DB, all 22 queries succeed under read-only transaction.
+    with factory.begin() as db:
+        user = db.query(User).filter(User.username == "bench_ro_user").one()
+        t_completed = db.query(Tournament).filter(Tournament.name == "Bench Completed").one()
+        db.add(
+            AuditLog(
+                user_id=user.user_id,
+                tournament_id=t_completed.tournament_id,
+                action=bench.SPARSE_AUDIT_ACTION,
+                resource="tournament",
+                resource_id=t_completed.tournament_id,
+                created_at=datetime(2026, 12, 5, 13, 0, tzinfo=timezone.utc),
+            )
+        )
+
+    with conn.begin_nested():
+        conn.execute(text("SET LOCAL transaction_read_only = on"))
+        report_full = bench.measure_connection(
+            conn, db_name="esports_tournament_bigdata", runs=1, require_sparse_audit=True
+        )
+        assert report_full["skipped_queries"] == {}
+        assert len(report_full["queries"]) == len(bench.build_queries())
+        assert report_full["queries"]["audit_count_action_sparse"]["matched_rows"] == 1
+        assert report_full["queries"]["audit_list_action_sparse"]["actual_rows"] == 1

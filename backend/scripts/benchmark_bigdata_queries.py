@@ -1,8 +1,11 @@
 """W49-08: Read-only EXPLAIN (ANALYZE, BUFFERS) benchmark for main API queries on bigdata PostgreSQL.
 
 Usage:
-  Measure baseline or post-index:
+  Measure baseline or post-index (strictly read-only; safe under default_transaction_read_only=on):
     python scripts/benchmark_bigdata_queries.py --mode measure --db-name esports_tournament_bigdata --output C:/Windows/Temp/w49_08_before.json
+
+  Optional opt-in preparation of sparse positive-row audit cohort on a dedicated benchmark DB:
+    python scripts/benchmark_bigdata_queries.py --mode prepare-sparse-audit --db-name esports_tournament_bigdata --confirm-mutate-benchmark-db
 
   Compare two runs:
     python scripts/benchmark_bigdata_queries.py --mode compare --before C:/Windows/Temp/w49_08_before.json --after C:/Windows/Temp/w49_08_after.json
@@ -275,7 +278,7 @@ def collect_db_metadata(conn) -> dict[str, Any]:
             "pg_relation_size(quote_ident(tablename)) AS heap_bytes, "
             "pg_indexes_size(quote_ident(tablename)) AS index_bytes, "
             "pg_total_relation_size(quote_ident(tablename)) AS total_bytes "
-            "FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'alembic_version' "
+            "FROM pg_tables WHERE schemaname = current_schema() AND tablename <> 'alembic_version' "
             "ORDER BY tablename"
         )
     ).mappings().all()
@@ -349,6 +352,57 @@ def _measure_single_query(conn, key: str, label: str, sql: str, params: dict[str
     return result
 
 
+def measure_connection(
+    conn,
+    db_name: str,
+    runs: int,
+    params: dict[str, Any] | None = None,
+    require_sparse_audit: bool = False,
+) -> dict[str, Any]:
+    """Run EXPLAIN (ANALYZE, BUFFERS) benchmarks on an existing read-only connection/transaction."""
+    meta = collect_db_metadata(conn)
+    active_params = dict(params) if params is not None else pick_sample_params(conn)
+    all_queries = build_queries()
+    results: dict[str, Any] = {}
+    skipped_queries: dict[str, str] = {}
+
+    sparse_action = active_params.get("sparse_audit_action", SPARSE_AUDIT_ACTION)
+    sparse_cohort_rows = int(
+        conn.scalar(
+            text("SELECT count(*) FROM audit_logs WHERE action = :sparse_audit_action"),
+            {"sparse_audit_action": sparse_action},
+        )
+        or 0
+    )
+    if sparse_cohort_rows == 0 and require_sparse_audit:
+        raise RuntimeError(
+            f"Sparse audit cohort ({sparse_action!r}) has 0 rows in {db_name!r}. "
+            "Run --mode prepare-sparse-audit --confirm-mutate-benchmark-db on a dedicated benchmark DB first."
+        )
+
+    for key, label, sql in all_queries:
+        if key in SPARSE_AUDIT_QUERY_KEYS and sparse_cohort_rows == 0:
+            reason = (
+                f"No rows for action={sparse_action!r}; run --mode prepare-sparse-audit "
+                "--confirm-mutate-benchmark-db on a dedicated benchmark DB first."
+            )
+            skipped_queries[key] = reason
+            print(f"[{key}] SKIPPED ({reason})", flush=True)
+            continue
+        results[key] = _measure_single_query(conn, key, label, sql, active_params, runs)
+
+    serializable_params = {
+        k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in active_params.items()
+    }
+    return {
+        "database": db_name,
+        "metadata": meta,
+        "params": serializable_params,
+        "queries": results,
+        "skipped_queries": skipped_queries,
+    }
+
+
 def measure_database(
     db_url: str,
     db_name: str,
@@ -356,6 +410,7 @@ def measure_database(
     run_analyze: bool,
     allow_non_bigdata: bool,
     params_from: Path | None = None,
+    require_sparse_audit: bool = False,
 ) -> dict[str, Any]:
     ensure_safe_db_name(db_name, allow_non_bigdata)
     url = make_url(db_url).set(database=db_name)
@@ -365,51 +420,64 @@ def measure_database(
             with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
                 conn.execute(text("ANALYZE"))
 
+        loaded_params = load_params_from_report(params_from) if params_from else None
         with engine.connect() as conn:
             tx = conn.begin()
             try:
-                meta = collect_db_metadata(conn)
-                params = load_params_from_report(params_from) if params_from else pick_sample_params(conn)
-                all_queries = build_queries()
-                results: dict[str, Any] = {}
-
-                for key, label, sql in all_queries:
-                    if key in SPARSE_AUDIT_QUERY_KEYS:
-                        continue
-                    results[key] = _measure_single_query(conn, key, label, sql, params, runs)
-
-                # Measure sparse positive-row audit queries inside a SAVEPOINT that rolls back immediately
-                # so the underlying bigdata database remains 100% untouched.
-                sparse_queries = [q for q in all_queries if q[0] in SPARSE_AUDIT_QUERY_KEYS]
-                if sparse_queries:
-                    sp = conn.begin_nested()
-                    try:
-                        conn.execute(
-                            text(
-                                "UPDATE audit_logs "
-                                "SET action = :sparse_audit_action, resource = 'tournament', resource_id = tournament_id "
-                                "WHERE mod(log_id, :sparse_audit_step) = 1"
-                            ),
-                            params,
-                        )
-                        conn.execute(text("ANALYZE audit_logs"))
-                        for key, label, sql in sparse_queries:
-                            results[key] = _measure_single_query(conn, key, label, sql, params, runs)
-                    finally:
-                        sp.rollback()
-
-                ordered_results = {key: results[key] for key, _, _ in all_queries}
+                conn.execute(text("SET TRANSACTION READ ONLY"))
+                return measure_connection(
+                    conn,
+                    db_name=db_name,
+                    runs=runs,
+                    params=loaded_params,
+                    require_sparse_audit=require_sparse_audit,
+                )
             finally:
                 tx.rollback()
+    finally:
+        engine.dispose()
 
-        serializable_params = {
-            k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in params.items()
-        }
+
+def prepare_sparse_audit_cohort(
+    db_url: str,
+    db_name: str,
+    allow_non_bigdata: bool,
+    confirm_mutate: bool,
+    sparse_step: int | None = None,
+) -> dict[str, Any]:
+    """Explicit opt-in preparation step that tags a sparse audit_logs cohort on a dedicated benchmark DB."""
+    if not confirm_mutate:
+        raise SystemExit(
+            "Refusing to mutate database without --confirm-mutate-benchmark-db. "
+            "Only run --mode prepare-sparse-audit against a dedicated benchmark database."
+        )
+    ensure_safe_db_name(db_name, allow_non_bigdata)
+    url = make_url(db_url).set(database=db_name)
+    engine = create_engine(url, connect_args={"options": "-c timezone=UTC"})
+    try:
+        with engine.begin() as conn:
+            total_audit_rows = int(conn.scalar(text("SELECT count(*) FROM audit_logs")) or 0)
+            if total_audit_rows == 0:
+                raise RuntimeError(f"Table audit_logs is empty in {db_name!r}; cannot prepare sparse audit cohort.")
+            step = int(sparse_step) if sparse_step is not None else max(1, total_audit_rows // (SPARSE_AUDIT_TARGET_ROWS - 1))
+            if step < 1:
+                raise ValueError("sparse_step must be >= 1")
+            result = conn.execute(
+                text(
+                    "UPDATE audit_logs "
+                    "SET action = :sparse_audit_action, resource = 'tournament', resource_id = tournament_id "
+                    "WHERE mod(log_id, :sparse_audit_step) = 1"
+                ),
+                {"sparse_audit_action": SPARSE_AUDIT_ACTION, "sparse_audit_step": step},
+            )
+            updated_rows = int(result.rowcount or 0)
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.execute(text("ANALYZE audit_logs"))
         return {
             "database": db_name,
-            "metadata": meta,
-            "params": serializable_params,
-            "queries": ordered_results,
+            "sparse_audit_action": SPARSE_AUDIT_ACTION,
+            "sparse_audit_step": step,
+            "updated_rows": updated_rows,
         }
     finally:
         engine.dispose()
@@ -483,13 +551,16 @@ def compare_reports(before_path: Path, after_path: Path) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("measure", "compare"), required=True)
+    parser.add_argument("--mode", choices=("measure", "compare", "prepare-sparse-audit"), required=True)
     parser.add_argument("--db-name", default=DEFAULT_DB)
     parser.add_argument("--db-url", default=None)
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--analyze", action="store_true")
     parser.add_argument("--allow-non-bigdata", action="store_true")
     parser.add_argument("--params-from", type=Path, default=None)
+    parser.add_argument("--require-sparse-audit", action="store_true")
+    parser.add_argument("--confirm-mutate-benchmark-db", action="store_true")
+    parser.add_argument("--sparse-step", type=int, default=None)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--before", type=Path)
     parser.add_argument("--after", type=Path)
@@ -504,6 +575,7 @@ def main() -> None:
             args.analyze,
             args.allow_non_bigdata,
             params_from=args.params_from,
+            require_sparse_audit=args.require_sparse_audit,
         )
         payload = json.dumps(data, ensure_ascii=False, indent=2)
         if args.output:
@@ -511,6 +583,16 @@ def main() -> None:
             print(f"Saved report to {args.output}", flush=True)
         else:
             print(payload)
+    elif args.mode == "prepare-sparse-audit":
+        db_url = args.db_url or get_settings().DATABASE_URL
+        summary = prepare_sparse_audit_cohort(
+            db_url,
+            args.db_name,
+            args.allow_non_bigdata,
+            confirm_mutate=args.confirm_mutate_benchmark_db,
+            sparse_step=args.sparse_step,
+        )
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
     else:
         if not args.before or not args.after:
             parser.error("--mode compare requires --before and --after")
