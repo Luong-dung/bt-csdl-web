@@ -1,5 +1,6 @@
 """W49-08: Verify performance indexes exist on SQLite/PostgreSQL, round-trip via Alembic, and match planner queries."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ from alembic.config import Config
 from sqlalchemy import inspect, text
 
 import main  # noqa: F401  (register all SQLAlchemy models on Base.metadata for SQLite create_all)
+from scripts import benchmark_bigdata_queries as bench
 
 pytestmark = pytest.mark.postgres
 
@@ -113,3 +115,68 @@ def test_postgres_planner_uses_new_indexes_when_seqscan_disabled(request):
         for expected_index, sql in queries:
             plan = "\n".join(db.execute(text(f"EXPLAIN {sql}")).scalars().all())
             assert expected_index in plan, f"Expected planner to use {expected_index}, got:\n{plan}"
+
+
+def test_build_queries_includes_unfiltered_tournament_count_and_both_audit_action_cases():
+    query_keys = [key for key, _, _ in bench.build_queries()]
+    assert "tournaments_count_all" in query_keys
+    assert "tournaments_list_all" in query_keys
+    assert "audit_count_action_empty" in query_keys
+    assert "audit_list_action_empty" in query_keys
+    assert "audit_count_action_sparse" in query_keys
+    assert "audit_list_action_sparse" in query_keys
+    assert bench.SPARSE_AUDIT_QUERY_KEYS.issubset(set(query_keys))
+
+
+def test_compare_reports_rejects_mismatched_params_or_row_counts(tmp_path):
+    base_report = {
+        "database": "esports_tournament_bigdata",
+        "metadata": {"alembic_version": "j49a05b00001", "database_bytes": 1000},
+        "params": {"game_id": 1, "completed_tid": 100},
+        "queries": {
+            "tournaments_count_all": {
+                "median_execution_ms": 18.0,
+                "median_shared_hit": 500,
+                "median_shared_read": 0,
+                "actual_rows": 1,
+                "matched_rows": 68000,
+                "scans": ["Seq Scan(tournaments)"],
+            }
+        },
+    }
+    after_ok = {
+        "database": "esports_tournament_bigdata",
+        "metadata": {"alembic_version": "k49a08b00001", "database_bytes": 1200},
+        "params": {"game_id": 1, "completed_tid": 100},
+        "queries": {
+            "tournaments_count_all": {
+                "median_execution_ms": 9.0,
+                "median_shared_hit": 200,
+                "median_shared_read": 0,
+                "actual_rows": 1,
+                "matched_rows": 68000,
+                "scans": ["Index Only Scan(ix_tournaments_start_id)"],
+            }
+        },
+    }
+
+    before_path = tmp_path / "before.json"
+    after_path = tmp_path / "after.json"
+    before_path.write_text(json.dumps(base_report), encoding="utf-8")
+    after_path.write_text(json.dumps(after_ok), encoding="utf-8")
+
+    md = bench.compare_reports(before_path, after_path)
+    assert "68,000 (count)" in md
+    assert "**2.0x**" in md
+
+    bad_params = json.loads(json.dumps(after_ok))
+    bad_params["params"]["game_id"] = 2
+    after_path.write_text(json.dumps(bad_params), encoding="utf-8")
+    with pytest.raises(ValueError, match="params mismatch"):
+        bench.compare_reports(before_path, after_path)
+
+    bad_rows = json.loads(json.dumps(after_ok))
+    bad_rows["queries"]["tournaments_count_all"]["matched_rows"] = 67999
+    after_path.write_text(json.dumps(bad_rows), encoding="utf-8")
+    with pytest.raises(ValueError, match="row count mismatch"):
+        bench.compare_reports(before_path, after_path)

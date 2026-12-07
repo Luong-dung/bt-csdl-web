@@ -15,10 +15,10 @@
 - **Nạp dữ liệu (`seed_bigdata.py --divisor 1`, ở revision `j49a05b00001` trước khi tạo index mới):**
   - Thời gian nạp + `ANALYZE`: **`2.024,35 s`** (~33 phút 44 giây); tổng thời gian gồm xác minh ràng buộc & đếm bảng: **`2.101,31 s`** (~35 phút 01 giây).
   - Tổng số dòng: **`15.796.324` dòng** trong **23/23 bảng ứng dụng**, trong đó **9 bảng ≥ 1 triệu dòng** (`tournament_rosters` `5.440.000`, `match_games` `2.505.701`, `tournament_registrations` `1.360.000`, `tournament_standings` `1.066.240`, `matches` `1.020.000`, `bracket_matches` `1.020.000`, `audit_logs` `1.002.320`, `users` `1.000.000`, `team_memberships` `1.000.000`) cùng `tournaments` (`68.000`), `role_assignments` (`68.000`), `stages` (`68.000`), `tournament_brackets` (`68.000`), `teams` (`50.000`), `chat_messages` (`50.000`), `organizations` (`10.000`).
-  - Dung lượng DB trước index (`j49a05b00001`): **`2.789.373.619` bytes (`~2,79 GB`)**.
-  - Dung lượng DB sau index (`k49a08b00001`): **`2.930.606.607` bytes (`~2,93 GB`)** — tăng chỉ **`+141.232.988` bytes (`+141,2 MB`, tương đương `+5,06%`)**.
-- **Phương pháp đo:** Script chỉ đọc [benchmark_bigdata_queries.py](../backend/scripts/benchmark_bigdata_queries.py) chạy trong transaction cuối phiên `ROLLBACK`; mỗi truy vấn chạy 1 lượt warmup + 5 lượt đo `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` lấy **trung vị (`median`)** thời gian thực thi và số block `shared hit/read`.
-- **Tham số mẫu tự chọn từ DB:** `completed_tid = 67999`, `ongoing_tid = 67801`, `game_id = 3`, `referee_role_id = 3`, `since_ts = 2026-11-05T14:30:00+00:00`, `until_ts = 2026-12-05T14:30:00+00:00`, `sample_username = sim_user_0000001`.
+  - Dung lượng DB trước index (`j49a05b00001`): **`2.789.286.415` bytes (`~2,79 GB`)**.
+  - Dung lượng DB sau index (`k49a08b00001`): **`2.930.844.175` bytes (`~2,93 GB`)** — tăng chỉ **`+141.557.760` bytes (`+141,6 MB`, tương đương `+5,08%`)**.
+- **Phương pháp đo:** Script chỉ đọc [benchmark_bigdata_queries.py](../backend/scripts/benchmark_bigdata_queries.py) chạy trong transaction cuối phiên `ROLLBACK`; mỗi truy vấn chạy 1 lượt warmup + 5 lượt đo `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` lấy **trung vị (`median`)** thời gian thực thi, số block `shared hit/read` và **số dòng khớp/trả về**. Lượt `AFTER` khóa cứng cùng bộ tham số từ lượt `BEFORE` qua `--params-from`, và `compare_reports()` tự động báo lỗi nếu lệch `params` hoặc số dòng khớp giữa hai lượt. Riêng 2 truy vấn audit thưa có kết quả dương (`audit_count_action_sparse`, `audit_list_action_sparse`) được đo trong một `SAVEPOINT` cập nhật tạm `335` dòng cách đều (`WHERE mod(log_id, 3000) = 1`) + `ANALYZE audit_logs`, rồi `ROLLBACK` ngay lập tức để DB gốc giữ nguyên `1.002.320` dòng `MATCH_RESULT_SUBMITTED`.
+- **Tham số mẫu khóa cố định cho cả 2 lượt (deterministic tie-break `game_id ASC`):** `completed_tid = 67999`, `ongoing_tid = 67801`, `game_id = 2`, `referee_role_id = 3`, `since_ts = 2026-11-05T14:30:00+00:00`, `until_ts = 2026-12-05T14:30:00+00:00`, `sample_username = sim_user_0000001`, `sparse_audit_action = TOURNAMENT_STATUS_CHANGED`, `sparse_audit_step = 3000`.
 
 ---
 
@@ -38,79 +38,102 @@ Migration [k49a08b00001_w49_08_performance_indexes.py](../backend/alembic/versio
 
 ---
 
-### 1.3. Bảng So sánh Hiệu năng Trước & Sau Index (19 Truy vấn API Chính)
+### 1.3. Bảng So sánh Hiệu năng Trước & Sau Index (22 Truy vấn API Chính — Khóa chung `params` & Số dòng)
 
-| Nhóm & Truy vấn | Trước (`ms`) | Sau (`ms`) | Hệ số | Buffers Trước (`hit/read`) | Buffers Sau (`hit/read`) | Kế hoạch Trước | Kế hoạch Sau |
-|---|---:|---:|---:|---:|---:|---|---|
-| `tournaments_list_all` | `70.870` | **`0.199`** | **356.1×** | `1744/0` | **`52/0`** | `Seq Scan(tournaments)` + Top-N Sort | `Index Scan Backward(ix_tournaments_start_id)` |
-| `tournaments_count_status` | `8.960` | **`0.515`** | **17.4×** | `1700/0` | **`46/0`** | `Seq Scan(tournaments)` | `Index Only Scan(ix_tournaments_status_start_id)` |
-| `tournaments_list_status` | `9.294` | **`0.220`** | **42.2×** | `1700/0` | **`53/0`** | `Seq Scan(tournaments)` | `Index Scan Backward(ix_tournaments_status_start_id)` |
-| `tournaments_count_game` | `8.266` | `9.102` | `0.9×` *(1)* | `1700/0` | `2069/0` | `Seq Scan(tournaments)` | `Index Only Scan(ix_tournaments_game_start_id)` |
-| `tournaments_list_game` | `11.025` | **`0.205`** | **53.8×** | `1700/0` | **`53/0`** | `Seq Scan(tournaments)` | `Index Scan Backward(ix_tournaments_game_start_id)` |
-| `bracket_read` | `0.064` | `0.265` | Đã tối ưu | `67/0` | `67/0` | `Index Scan(uq_bracket_match_position)` | `Index Scan(uq_bracket_match_position)` |
-| `standings_completed` | `0.034` | `0.124` | Đã tối ưu | `18/0` | `18/0` | `Index Scan(tournament_standings_pkey)` | `Index Scan(tournament_standings_pkey)` |
-| `standings_ongoing` | `0.065` | `0.213` | Đã tối ưu | `112/0` | `112/0` | `Index Scan(uq_bracket_match_position)` | `Index Scan(uq_bracket_match_position)` |
-| `matches_by_tournament` | `0.056` | `0.249` | Đã tối ưu | `49/0` | `49/0` | `Index Scan(ix_matches_tournament_stage)` | `Index Scan(ix_matches_tournament_stage)` |
-| `match_games_by_tournament` | `0.069` | `0.270` | Đã tối ưu | `65/0` | `65/0` | `Index Only Scan` + `uq_match_games_match_game` | `Index Only Scan` + `uq_match_games_match_game` |
-| `matches_upcoming_global` | `56.806` | **`31.224`** | **1.8×** | `6481/0` | **`1578/0`** | `Seq Scan(tournaments)` + `Index Scan` | `Bitmap Index Scan(ix_matches_status_scheduled_id)` + `Index Only Scan(ix_tournaments_status_start_id)` |
-| `matches_recent_global` | `407.684` | `733.117` | `0.6×` *(2)* | `2235/9914` | `3227/8922` | `Seq Scan(matches)` | `Seq Scan(matches)` |
-| `audit_by_tournament` | `0.092` | `0.150` | Đã tối ưu | `10/0` | `10/0` | `Index Scan(ix_audit_logs_tournament_log)` | `Index Scan(ix_audit_logs_tournament_log)` |
-| `audit_count_action_rare` | `253.576` | **`0.106`** | **2.392.2×** | `5508/40076` | **`3/0`** | `Parallel Seq Scan(audit_logs)` | `Index Scan(ix_audit_logs_action_log)` |
-| `audit_list_action_rare` | `419.928` | **`0.209`** | **2.009.2×** | `6180/39404` | **`7/0`** | `Parallel Seq Scan(audit_logs)` | `Index Scan(ix_audit_logs_action_log)` |
-| `audit_count_date_range` | `298.776` | **`11.230`** | **26.6×** | `6852/38732` | **`1176/0`** | `Parallel Seq Scan(audit_logs)` | `Bitmap Index Scan(ix_audit_logs_created_at_log)` |
-| `audit_list_date_range` | `3.176` | `3.743` | Tương đương | `354/0` | `354/0` | `Index Scan(ix_audit_logs_log_id)` | `Index Scan(ix_audit_logs_log_id)` |
-| `referees_by_tournament` | `29.607` | **`0.113`** | **262.0×** | `640/0` | **`8/0`** | `Seq Scan(role_assignments)` | `Index Scan(ix_role_assignments_scope)` |
-| `auth_login_lookup` | `0.209` | `0.183` | Đã tối ưu | `4/0` | `4/0` | `Index Scan(users_username_key)` | `Index Scan(users_username_key)` |
+| Nhóm & Truy vấn | Dòng khớp / trả về | Trước (`ms`) | Sau (`ms`) | Hệ số | Buffers Trước (`hit/read`) | Buffers Sau (`hit/read`) | Kế hoạch Trước | Kế hoạch Sau |
+|---|---:|---:|---:|---:|---:|---:|---|---|
+| `tournaments_count_all` *(bắt buộc cho `X-Total-Count`)* | `68.000` (count) | `22.543` | `22.041` | `1.0×` *(1)* | `388/0` | `388/0` | `Index Only Scan(tournaments_pkey)` | `Index Only Scan(tournaments_pkey)` |
+| `tournaments_list_all` *(chỉ câu lấy trang 50 dòng)* | `50` | `70.447` | **`0.040`** | **1.761.2×** *(1)* | `1744/0` | **`52/0`** | `Seq Scan(tournaments)` + Top-N Sort | `Index Scan Backward(ix_tournaments_start_id)` |
+| `tournaments_count_status` | `340` (count) | `18.247` | **`0.136`** | **134.2×** | `1700/0` | **`46/0`** | `Seq Scan(tournaments)` | `Index Only Scan(ix_tournaments_status_start_id)` |
+| `tournaments_list_status` | `50` | `19.440` | **`0.071`** | **273.8×** | `1700/0` | **`53/0`** | `Seq Scan(tournaments)` | `Index Scan Backward(ix_tournaments_status_start_id)` |
+| `tournaments_count_game` (`game_id=2`) | `17.000` (count) | `12.985` | **`3.198`** | **4.1×** *(2)* | `1700/0` | `2069/0` | `Seq Scan(tournaments)` | `Index Only Scan(ix_tournaments_game_start_id)` |
+| `tournaments_list_game` (`game_id=2`) | `50` | `21.989` | **`0.102`** | **215.6×** | `1700/0` | **`55/0`** | `Seq Scan(tournaments)` | `Index Scan Backward(ix_tournaments_game_start_id)` |
+| `bracket_read` | `15` | `0.124` | `0.097` | Đã tối ưu | `67/0` | `67/0` | `Index Scan(uq_bracket_match_position)` | `Index Scan(uq_bracket_match_position)` |
+| `standings_completed` | `16` | `0.039` | `0.033` | Đã tối ưu | `18/0` | `18/0` | `Index Scan(tournament_standings_pkey)` | `Index Scan(tournament_standings_pkey)` |
+| `standings_ongoing` | `15` | `0.156` | `0.140` | Đã tối ưu | `112/0` | `112/0` | `Index Scan(uq_bracket_match_position)` | `Index Scan(uq_bracket_match_position)` |
+| `matches_by_tournament` | `15` | `0.146` | `0.090` | Đã tối ưu | `49/0` | `49/0` | `Index Scan(ix_matches_tournament_stage)` | `Index Scan(ix_matches_tournament_stage)` |
+| `match_games_by_tournament` | `38` | `0.174` | `0.102` | Đã tối ưu | `65/0` | `65/0` | `Index Only Scan` + `uq_match_games_match_game` | `Index Only Scan` + `uq_match_games_match_game` |
+| `matches_upcoming_global` | `5` | `76.162` | **`22.052`** | **3.5×** | `6481/0` | **`1578/0`** | `Seq Scan(tournaments)` + `Index Scan` | `Bitmap Index Scan(ix_matches_status_scheduled_id)` + `Index Only Scan(ix_tournaments_status_start_id)` |
+| `matches_recent_global` | `5` | `769.911` | `459.536` | `1.7×` *(3)* | `2460/9689` | `2547/9602` | `Seq Scan(matches)` | `Seq Scan(matches)` |
+| `audit_by_tournament` | `15` | `0.162` | `0.140` | Đã tối ưu | `10/0` | `10/0` | `Index Scan(ix_audit_logs_tournament_log)` | `Index Scan(ix_audit_logs_tournament_log)` |
+| `audit_count_action_empty` *(tra cứu `0` dòng)* | `0` (count) | `344.321` | **`0.055`** | **6.260.4×** | `7377/38207` | **`3/0`** | `Parallel Seq Scan(audit_logs)` | `Index Scan(ix_audit_logs_action_log)` |
+| `audit_list_action_empty` *(tra cứu `0` dòng)* | `0` | `413.410` | **`0.108`** | **3.827.9×** | `8145/37439` | **`7/0`** | `Parallel Seq Scan(audit_logs)` | `Index Scan(ix_audit_logs_action_log)` |
+| `audit_count_action_sparse` *(kết quả thưa dương)* | `335` (count) | `265.646` | **`0.180`** | **1.475.8×** | `10016/35584` | **`21/0`** | `Parallel Seq Scan(audit_logs)` | `Index Scan(ix_audit_logs_action_log)` |
+| `audit_list_action_sparse` *(kết quả thưa dương)* | `50` / `335` | `55.665` | **`0.152`** | **366.2×** | `7631/0` | **`10/0`** | `Index Scan Backward(ix_audit_logs_log_id)` | `Index Scan Backward(ix_audit_logs_action_log)` |
+| `audit_count_date_range` | `17.517` (count) | `272.326` | **`8.950`** | **30.4×** | `8817/36767` | **`1176/0`** | `Parallel Seq Scan(audit_logs)` | `Bitmap Index Scan(ix_audit_logs_created_at_log)` |
+| `audit_list_date_range` | `50` | `2.746` | `2.581` | Tương đương | `355/0` | `355/0` | `Index Scan(ix_audit_logs_log_id)` | `Index Scan(ix_audit_logs_log_id)` |
+| `referees_by_tournament` | `1` | `22.262` | **`0.123`** | **181.0×** | `640/0` | **`8/0`** | `Seq Scan(role_assignments)` | `Index Scan(ix_role_assignments_scope)` |
+| `auth_login_lookup` | `1` | `0.029` | `0.039` | Đã tối ưu | `4/0` | `4/0` | `Index Scan(users_username_key)` | `Index Scan(users_username_key)` |
 
-### 1.4. Phân tích chuyên sâu 2 quan sát kỹ thuật quan trọng (Đề xuất theo dõi ở W50)
-1. ***(1) `tournaments_count_game` (`8.266 ms` → `9.102 ms`):** Bảng `tournaments` có 4 game phân bổ đều 25% (`17.000/68.000` dòng). Ngay sau bulk load + `ANALYZE` (chưa chạy `VACUUM`), visibility map chưa được đánh dấu `all-visible`, khiến `Index Only Scan` phải thực hiện `Heap Fetches` vào trang heap (tổng `2.069` block thay vì ~`70` block). Sau một lượt `VACUUM` định kỳ, `Index Only Scan` sẽ giảm xuống `< 1 ms`, trong khi truy vấn phân trang `tournaments_list_game` đã lập tức nhanh hơn **53,8×** (`11.025 ms` → `0.205 ms`).
-2. ***(2) `matches_recent_global` (`407.684 ms` → `733.117 ms`, dao động theo cache I/O đĩa vì phải đọc ~`12.149` block):** Truy vấn `list_matches(when='recent')` trong `backend/modules/chatbot/tools.py:245` dùng `ORDER BY (m.scheduled_at IS NULL), m.scheduled_at DESC, m.match_id DESC`. Vì `(m.scheduled_at IS NULL)` là biểu thức boolean chứ không phải mệnh đề `NULLS LAST`, PostgreSQL planner không thể dùng `Index Scan Backward` trên `(status, scheduled_at, match_id)` để lấy thẳng 5 dòng đầu trong `1.002.320` trận `COMPLETED` mà vẫn phải `Parallel Seq Scan + Top-N Sort`. Ở W49-08 ta giữ nguyên code ứng dụng W49-02 (đã `DONE`) để không chạm hợp đồng cũ; đề xuất W50 chuyển `order_by` sang `.desc().nulls_last()` kết hợp index `(status, scheduled_at DESC NULLS LAST, match_id DESC)` nếu muốn đưa truy vấn này xuống `< 1 ms`.
+### 1.4. Phân tích chuyên sâu 3 quan sát kỹ thuật quan trọng (Đề xuất theo dõi ở W50)
+1. ***(1) Tổng độ trễ SQL của `GET /api/v1/tournaments` không lọc (`tournaments_count_all` + `tournaments_list_all`):** Vì `paginate()` luôn chạy cả câu `SELECT count(*) FROM tournaments` (để trả header `X-Total-Count = 68.000`) lẫn câu `SELECT ... LIMIT 50`:
+   - Hệ số tăng tốc **`1.761.2×`** (`70.447 ms` → `0.040 ms`, giảm `1.744` → `52` buffers) áp dụng riêng cho **câu lấy trang 50 dòng** (`tournaments_list_all`).
+   - Câu đếm toàn bảng `tournaments_count_all` vẫn mất **`22.041 ms`** (`Index Only Scan` trên `tournaments_pkey`, `388` buffers, `8.000` heap fetches vì chưa `VACUUM`). Do đó, **tổng độ trễ 2 câu SQL của endpoint `GET /api/v1/tournaments` không lọc giảm từ `92.990 ms` xuống `22.081 ms` (`4.2×`)** — không phải hàng trăm lần như riêng câu `LIMIT 50`.
+   - Ngược lại, khi có bộ lọc (`?status=ONGOING`), cả 2 câu đều dùng `ix_tournaments_status_start_id` nên tổng SQL giảm từ `37.687 ms` xuống **`0.207 ms`** (**`182.1×`**).
+2. ***(2) Phân biệt ca Audit `0` dòng với ca Audit thưa có kết quả dương & `VACUUM` visibility map:**
+   - Dữ liệu gốc W49-06 chỉ có một giá trị `action = 'MATCH_RESULT_SUBMITTED'` (`1.002.320` dòng), nên truy vấn theo `TOURNAMENT_CREATED` thực chất là **tra cứu `0` dòng** (`audit_count_action_empty` `344.321 ms → 0.055 ms`, `audit_list_action_empty` `413.410 ms → 0.108 ms` — chứng minh index ngăn chặn `Parallel Seq Scan` 496 MB khi lọc action chưa phát sinh).
+   - Khi có **`335` dòng khớp phân bố đều** trên `1.002.320` dòng (`TOURNAMENT_STATUS_CHANGED` trong `SAVEPOINT` tự `ROLLBACK`), `ix_audit_logs_action_log` rút `audit_count_action_sparse` từ `265.646 ms` xuống **`0.180 ms` (`1.475.8×`)** và rút `audit_list_action_sparse` (lấy 50 dòng mới nhất) từ `55.665 ms` (`Index Scan Backward` trên `ix_audit_logs_log_id` phải loại bỏ `147.270` dòng, `7.631` buffers) xuống **`0.152 ms` (`366.2×`, chỉ `10` buffers)**.
+   - Với `tournaments_count_game` (`12.985 ms` → `3.198 ms`, `4.1×`), bảng có 4 game phân bổ đều `17.000/68.000` dòng và chưa chạy `VACUUM` sau bulk load nên `Index Only Scan` vẫn phải đọc `2.069` buffers; sau `VACUUM` định kỳ thời gian đếm sẽ giảm sâu hơn nữa.
+3. ***(3) `matches_recent_global` (`769.911 ms` → `459.536 ms`, dao động theo cache I/O đĩa vì phải đọc ~`12.149` block):** Truy vấn `list_matches(when='recent')` trong `backend/modules/chatbot/tools.py:245` dùng `ORDER BY (m.scheduled_at IS NULL), m.scheduled_at DESC, m.match_id DESC`. Vì `(m.scheduled_at IS NULL)` là biểu thức boolean chứ không phải mệnh đề `NULLS LAST`, PostgreSQL planner không thể dùng `Index Scan Backward` trên `(status, scheduled_at, match_id)` để lấy thẳng 5 dòng đầu trong `1.002.320` trận `COMPLETED` mà vẫn phải `Parallel Seq Scan + Top-N Sort`. Ở W49-08 ta giữ nguyên code ứng dụng W49-02 (đã `DONE`) để không chạm hợp đồng cũ; đề xuất W50 chuyển `order_by` sang `.desc().nulls_last()` kết hợp index `(status, scheduled_at DESC NULLS LAST, match_id DESC)` nếu muốn đưa truy vấn này xuống `< 1 ms`.
 
 ---
 
 ### 1.5. Trích đoạn Thực tế `EXPLAIN (ANALYZE, BUFFERS)` Trước & Sau
 
-#### A. Danh sách giải đấu trang chủ (`tournaments_list_all`)
+#### A. Endpoint `GET /tournaments` không lọc (`tournaments_count_all` + `tournaments_list_all`)
 ```text
--- BEFORE (j49a05b00001): Parallel Seq Scan 68.000 dòng + Top-N Sort — 151.469 ms (median 5 lần: 70.870 ms), 1744 buffers
-Limit  (cost=4428.78..4434.53 rows=50 width=63) (actual time=146.316..151.441 rows=50 loops=1)
+-- tournaments_count_all (BEFORE 22.543 ms / AFTER 22.041 ms, matched=68.000): giữ nguyên Index Only Scan trên PK
+Aggregate  (cost=2146.29..2146.30 rows=1 width=8) (actual time=20.036..20.037 rows=1 loops=1)
+  Buffers: shared hit=388
+  ->  Index Only Scan using tournaments_pkey on tournaments (actual time=0.018..13.413 rows=68000 loops=1)
+        Heap Fetches: 8000
+
+-- tournaments_list_all BEFORE (j49a05b00001): Parallel Seq Scan 68.000 dòng + Top-N Sort — median 70.447 ms, 1744 buffers
+Limit  (cost=4428.78..4434.53 rows=50 width=63) (actual time=68.961..75.019 rows=50 loops=1)
   Buffers: shared hit=1744
   ->  Gather Merge -> Sort (Sort Key: start_date DESC, tournament_id DESC, top-N heapsort)
         ->  Parallel Seq Scan on tournaments (rows=34000 loops=2, Buffers: shared hit=1700)
 
--- AFTER (k49a08b00001): Index Scan Backward đúng 50 dòng — 0.319 ms (median 5 lần: 0.199 ms), 52 buffers
-Limit  (cost=0.29..6.60 rows=50 width=63) (actual time=0.052..0.273 rows=50 loops=1)
+-- tournaments_list_all AFTER (k49a08b00001): Index Scan Backward đúng 50 dòng — median 0.040 ms, 52 buffers
+Limit  (cost=0.29..6.60 rows=50 width=63) (actual time=0.059..0.143 rows=50 loops=1)
   Buffers: shared hit=52
-  ->  Index Scan Backward using ix_tournaments_start_id on tournaments (actual time=0.049..0.259 rows=50 loops=1)
+  ->  Index Scan Backward using ix_tournaments_start_id on tournaments (actual time=0.056..0.136 rows=50 loops=1)
         Buffers: shared hit=52
 ```
 
-#### B. Đếm nhật ký Audit lọc theo `action` (`audit_count_action_rare`)
+#### B. Lọc nhật ký Audit theo `action` có kết quả thưa dương (`audit_count_action_sparse` & `audit_list_action_sparse`, `335` dòng khớp)
 ```text
--- BEFORE (j49a05b00001): Parallel Seq Scan 496 MB (45.584 blocks) — 332.958 ms (median: 253.576 ms)
-Aggregate (actual time=324.134..332.921 rows=1 loops=1)
-  Buffers: shared hit=5796 read=39788
-  ->  Gather -> Parallel Seq Scan on audit_logs a
-        Filter: ((action)::text = 'TOURNAMENT_CREATED'::text)
-        Rows Removed by Filter: 334107 (loops=3)
+-- audit_count_action_sparse BEFORE (j49a05b00001): Parallel Seq Scan 45.600 blocks — median 265.646 ms
+Finalize Aggregate (actual time=258.649..268.571 rows=1 loops=1)
+  Buffers: shared hit=10304 read=35296
+  ->  Gather -> Partial Aggregate -> Parallel Seq Scan on audit_logs a
+        Filter: ((action)::text = 'TOURNAMENT_STATUS_CHANGED'::text)
+        Rows Removed by Filter: 333995 (loops=3)
 
--- AFTER (k49a08b00001): Index Scan 3 blocks — 0.085 ms (median: 0.106 ms)
-Aggregate (actual time=0.047..0.047 rows=1 loops=1)
-  Buffers: shared hit=3
-  ->  Index Scan using ix_audit_logs_action_log on audit_logs a
-        Index Cond: ((action)::text = 'TOURNAMENT_CREATED'::text)
-        Buffers: shared hit=3
+-- audit_count_action_sparse AFTER (k49a08b00001): Index Scan 21 blocks — median 0.180 ms
+Aggregate (actual time=0.200..0.201 rows=1 loops=1)
+  Buffers: shared hit=21
+  ->  Index Scan using ix_audit_logs_action_log on audit_logs a (actual time=0.070..0.168 rows=335 loops=1)
+        Index Cond: ((action)::text = 'TOURNAMENT_STATUS_CHANGED'::text)
+
+-- audit_list_action_sparse BEFORE (j49a05b00001): quét ngược 147.270 dòng mới gom đủ 50 dòng — median 55.665 ms, 7631 buffers
+Limit (actual time=0.114..55.520 rows=50 loops=1)
+  Buffers: shared hit=7631
+  ->  Nested Loop Left Join
+        ->  Index Scan Backward using ix_audit_logs_log_id on audit_logs a (rows=50, Rows Removed by Filter: 147270)
+
+-- audit_list_action_sparse AFTER (k49a08b00001): lấy thẳng 50 dòng từ index — median 0.152 ms, 10 buffers
+Limit (actual time=0.072..0.125 rows=50 loops=1)
+  Buffers: shared hit=10
+  ->  Nested Loop Left Join
+        ->  Index Scan Backward using ix_audit_logs_action_log on audit_logs a (actual time=0.052..0.068 rows=50 loops=1)
+              Index Cond: ((action)::text = 'TOURNAMENT_STATUS_CHANGED'::text)
 ```
 
-#### C. Đếm nhật ký Audit theo khoảng thời gian 30 ngày (`audit_count_date_range`)
+#### C. Đếm nhật ký Audit theo khoảng thời gian 30 ngày (`audit_count_date_range`, `17.517` dòng)
 ```text
--- BEFORE (j49a05b00001): Parallel Seq Scan 45.584 blocks — 479.230 ms (median: 298.776 ms)
--- AFTER  (k49a08b00001): Bitmap Index Scan on ix_audit_logs_created_at_log — 10.802 ms (median: 11.230 ms), 1176 buffers
-Aggregate (actual time=10.743..10.745 rows=1 loops=1)
-  Buffers: shared hit=1176
-  ->  Bitmap Heap Scan on audit_logs a (actual time=2.820..8.312 rows=17517 loops=1)
-        Heap Blocks: exact=1106
-        ->  Bitmap Index Scan on ix_audit_logs_created_at_log (actual time=2.382..2.383 rows=17517 loops=1, Buffers: shared hit=70)
+-- BEFORE (j49a05b00001): Parallel Seq Scan 45.584 blocks — median 272.326 ms
+-- AFTER  (k49a08b00001): Bitmap Index Scan on ix_audit_logs_created_at_log — median 8.950 ms, 1176 buffers
 ```
 
 ---
@@ -123,7 +146,7 @@ Chạy thực tế ngày **`2026-12-07`** trên nhánh `feature/W49-08-bigdata-p
 |---|---|---|---|
 | **1. Ruff Lint (`backend` + `frontend/e2e`)** | `cd backend; .venv\Scripts\python.exe -m ruff check . ..\frontend\e2e` | **`All checks passed!` (0 lỗi)** | Đạt chuẩn `E`, `F`, `W` (trừ `E501`) trên toàn bộ backend, scripts mới và E2E Python |
 | **2. Frontend Build & Typecheck** | `npm --prefix frontend run build` | **`tsc -b && vite build` PASS (`6.57s`, 33 modules)** | 0 lỗi TypeScript/CSS, bao gồm `ChatWidget.tsx`, `MatchGameScores.tsx`, `MatchResultForm.tsx` |
-| **3. Index & Schema Sync (SQLite + PostgreSQL)** | `pytest tests\test_w49_08_performance_indexes.py tests\test_schema_sql_sync.py tests\test_postgres_migrations.py --postgres -m postgres -q` | **PostgreSQL: `7 passed` (`25.25s`)**<br>**SQLite (`test_w49_08_performance_indexes.py`): `1 passed, 2 skipped` (`6.63s`)** | Xác nhận 7 index khớp 100% giữa ORM, Alembic `upgrade`/`downgrade` (`k49a08b00001` ↔ `j49a05b00001` ↔ `c46a01b00001` ↔ `base`), `schema_postgres.sql`, và PostgreSQL planner chọn đủ 7 index |
+| **3. Index, Schema Sync & Benchmark Guards (SQLite + PostgreSQL)** | `pytest tests\test_w49_08_performance_indexes.py tests\test_schema_sql_sync.py tests\test_postgres_migrations.py --postgres -m postgres -q` | **PostgreSQL: `9 passed` (`16.63s`)**<br>**SQLite (`test_w49_08_performance_indexes.py`): `3 passed, 2 skipped` (`3.17s`)** | Xác nhận 7 index khớp 100% giữa ORM, Alembic `upgrade`/`downgrade` (`k49a08b00001` ↔ `j49a05b00001` ↔ `c46a01b00001` ↔ `base`), `schema_postgres.sql`, PostgreSQL planner chọn đủ 7 index, và `compare_reports()` chặn lệch `params`/số dòng khớp |
 | **4. Backend SQLite Full Suite** | `pytest tests -q` | **`1113 passed, 106 skipped` (`1.159,41s`)** | 0 lỗi trên toàn bộ 23 bảng, chatbot (`W49-01/02/04`), `match_games` (`W49-05`), và index mới (`W49-08`) |
 | **5. Backend PostgreSQL Marked Suite** | `pytest tests --postgres -m postgres -q` | **`1179 passed, 1 skipped` (`3.175,90s`)** + chạy lại riêng `test_registration_concurrency.py`: **`11 passed` (`13.91s`)** → **1180/1180 đạt** | Ca `test_unauthorized_writer_does_not_wait_for_tournament_lock[status]` chạm ngưỡng `timeout=3s` khi chạy song song nặng tải với Chrome E2E; chạy độc lập đạt sạch `11/11` trong `13.91s` |
 | **6. Browser E2E (Playwright — Chrome + PostgreSQL 17.11)** | Chạy đủ `53` ca `frontend/e2e` trên DB tạm `esports_w4908_e2e_test` (tự tạo & tự xóa sau khi chạy) | **`53/53 passed`** (`49 passed` lượt đầu `1.015,63s` + `4 passed` lượt chạy lại `84.67s` sau khi đổi chuỗi DSN `postgresql+psycopg2://` → `postgresql://` cho `psycopg2.connect` trong script chạy tạm) | Bao phủ toàn bộ UI W43–W49 gồm `test_chat_ui.py` (2 ca), `test_match_games_ui.py` (3 ca), desktop & responsive `390px` |

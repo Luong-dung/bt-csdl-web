@@ -12,7 +12,7 @@ import argparse
 import json
 import statistics
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +26,9 @@ if str(BACKEND) not in sys.path:
 from config.settings import get_settings  # noqa: E402
 
 DEFAULT_DB = "esports_tournament_bigdata"
+SPARSE_AUDIT_ACTION = "TOURNAMENT_STATUS_CHANGED"
+SPARSE_AUDIT_TARGET_ROWS = 335
+SPARSE_AUDIT_QUERY_KEYS = frozenset({"audit_count_action_sparse", "audit_list_action_sparse"})
 
 
 def ensure_safe_db_name(db_name: str, allow_non_bigdata: bool) -> None:
@@ -71,11 +74,17 @@ def pick_sample_params(conn) -> dict[str, Any]:
             "WHERE t.status = 'ONGOING' ORDER BY t.tournament_id DESC LIMIT 1"
         )
     )
-    game_id = conn.scalar(text("SELECT game_id FROM tournaments GROUP BY game_id ORDER BY count(*) DESC LIMIT 1"))
-    referee_role_id = conn.scalar(text("SELECT role_id FROM roles WHERE role_name = 'REFEREE'"))
+    game_id = conn.scalar(
+        text("SELECT game_id FROM tournaments GROUP BY game_id ORDER BY count(*) DESC, game_id ASC LIMIT 1")
+    )
+    referee_role_id = conn.scalar(
+        text("SELECT role_id FROM roles WHERE role_name = 'REFEREE' ORDER BY role_id ASC LIMIT 1")
+    )
     max_audit_ts = conn.scalar(text("SELECT max(created_at) FROM audit_logs"))
     since_ts = max_audit_ts - timedelta(days=30) if max_audit_ts is not None else None
     sample_username = conn.scalar(text("SELECT username FROM users ORDER BY user_id ASC LIMIT 1"))
+    total_audit_rows = int(conn.scalar(text("SELECT count(*) FROM audit_logs")) or 0)
+    sparse_audit_step = max(1, total_audit_rows // (SPARSE_AUDIT_TARGET_ROWS - 1)) if total_audit_rows > 0 else 1
 
     if not completed_tid or not ongoing_tid or not game_id or not referee_role_id or not max_audit_ts:
         raise RuntimeError("Database does not contain expected synthetic bigdata records (completed/ongoing/audit).")
@@ -88,11 +97,27 @@ def pick_sample_params(conn) -> dict[str, Any]:
         "since_ts": since_ts,
         "until_ts": max_audit_ts,
         "sample_username": str(sample_username),
+        "sparse_audit_action": SPARSE_AUDIT_ACTION,
+        "sparse_audit_step": int(sparse_audit_step),
     }
+
+
+def load_params_from_report(report_path: Path) -> dict[str, Any]:
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    raw_params = dict(report["params"])
+    for ts_key in ("since_ts", "until_ts"):
+        if isinstance(raw_params.get(ts_key), str):
+            raw_params[ts_key] = datetime.fromisoformat(raw_params[ts_key])
+    return raw_params
 
 
 def build_queries() -> list[tuple[str, str, str]]:
     return [
+        (
+            "tournaments_count_all",
+            "GET /tournaments (unfiltered X-Total-Count)",
+            "SELECT count(*) FROM tournaments",
+        ),
         (
             "tournaments_list_all",
             "GET /tournaments?limit=50 (ORDER BY start_date DESC, tournament_id DESC)",
@@ -184,17 +209,30 @@ def build_queries() -> list[tuple[str, str, str]]:
             "WHERE a.tournament_id = :completed_tid ORDER BY a.log_id DESC LIMIT 50 OFFSET 0",
         ),
         (
-            "audit_count_action_rare",
-            "GET /admin/audit-logs?action=TOURNAMENT_CREATED (X-Total-Count)",
+            "audit_count_action_empty",
+            "GET /admin/audit-logs?action=TOURNAMENT_CREATED (X-Total-Count, 0-row lookup)",
             "SELECT count(*) FROM audit_logs a LEFT JOIN users u ON u.user_id = a.user_id "
             "WHERE a.action = 'TOURNAMENT_CREATED'",
         ),
         (
-            "audit_list_action_rare",
-            "GET /admin/audit-logs?action=TOURNAMENT_CREATED&limit=50",
+            "audit_list_action_empty",
+            "GET /admin/audit-logs?action=TOURNAMENT_CREATED&limit=50 (0-row lookup)",
             "SELECT a.log_id, a.action, a.resource, a.created_at, u.username "
             "FROM audit_logs a LEFT JOIN users u ON u.user_id = a.user_id "
             "WHERE a.action = 'TOURNAMENT_CREATED' ORDER BY a.log_id DESC LIMIT 50 OFFSET 0",
+        ),
+        (
+            "audit_count_action_sparse",
+            "GET /admin/audit-logs?action=TOURNAMENT_STATUS_CHANGED (X-Total-Count, sparse positive rows)",
+            "SELECT count(*) FROM audit_logs a LEFT JOIN users u ON u.user_id = a.user_id "
+            "WHERE a.action = :sparse_audit_action",
+        ),
+        (
+            "audit_list_action_sparse",
+            "GET /admin/audit-logs?action=TOURNAMENT_STATUS_CHANGED&limit=50 (sparse positive rows)",
+            "SELECT a.log_id, a.action, a.resource, a.created_at, u.username "
+            "FROM audit_logs a LEFT JOIN users u ON u.user_id = a.user_id "
+            "WHERE a.action = :sparse_audit_action ORDER BY a.log_id DESC LIMIT 50 OFFSET 0",
         ),
         (
             "audit_count_date_range",
@@ -257,7 +295,68 @@ def collect_db_metadata(conn) -> dict[str, Any]:
     }
 
 
-def measure_database(db_url: str, db_name: str, runs: int, run_analyze: bool, allow_non_bigdata: bool) -> dict[str, Any]:
+def _measure_single_query(conn, key: str, label: str, sql: str, params: dict[str, Any], runs: int) -> dict[str, Any]:
+    explain_json_sql = text(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {sql}")
+    explain_text_sql = text(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) {sql}")
+
+    # 1 warmup run
+    conn.execute(explain_json_sql, params).scalar_one()
+
+    plan_times: list[float] = []
+    exec_times: list[float] = []
+    hits: list[int] = []
+    reads: list[int] = []
+    last_plan: dict[str, Any] = {}
+    for _ in range(runs):
+        raw = conn.execute(explain_json_sql, params).scalar_one()
+        entry = raw[0] if isinstance(raw, list) else json.loads(raw)[0]
+        plan_times.append(float(entry["Planning Time"]))
+        exec_times.append(float(entry["Execution Time"]))
+        hit, read = sum_buffers(entry["Plan"])
+        hits.append(hit)
+        reads.append(read)
+        last_plan = entry["Plan"]
+
+    plan_text_lines = conn.execute(explain_text_sql, params).scalars().all()
+    scans = collect_scan_nodes(last_plan)
+    actual_rows = int(last_plan.get("Actual Rows", 0))
+    if sql.lstrip().upper().startswith("SELECT COUNT(*)"):
+        matched_rows = int(conn.scalar(text(sql), params) or 0)
+    else:
+        matched_rows = actual_rows
+
+    result = {
+        "label": label,
+        "runs": runs,
+        "median_planning_ms": round(statistics.median(plan_times), 3),
+        "median_execution_ms": round(statistics.median(exec_times), 3),
+        "min_execution_ms": round(min(exec_times), 3),
+        "max_execution_ms": round(max(exec_times), 3),
+        "median_shared_hit": int(statistics.median(hits)),
+        "median_shared_read": int(statistics.median(reads)),
+        "actual_rows": actual_rows,
+        "matched_rows": matched_rows,
+        "scans": scans,
+        "plan_text": "\n".join(plan_text_lines),
+    }
+    print(
+        f"[{key}] exec={result['median_execution_ms']:.3f}ms "
+        f"rows={matched_rows}/{actual_rows} "
+        f"buf={result['median_shared_hit']}h/{result['median_shared_read']}r "
+        f"scans={', '.join(scans)}",
+        flush=True,
+    )
+    return result
+
+
+def measure_database(
+    db_url: str,
+    db_name: str,
+    runs: int,
+    run_analyze: bool,
+    allow_non_bigdata: bool,
+    params_from: Path | None = None,
+) -> dict[str, Any]:
     ensure_safe_db_name(db_name, allow_non_bigdata)
     url = make_url(db_url).set(database=db_name)
     engine = create_engine(url, connect_args={"options": "-c timezone=UTC"})
@@ -270,51 +369,36 @@ def measure_database(db_url: str, db_name: str, runs: int, run_analyze: bool, al
             tx = conn.begin()
             try:
                 meta = collect_db_metadata(conn)
-                params = pick_sample_params(conn)
+                params = load_params_from_report(params_from) if params_from else pick_sample_params(conn)
+                all_queries = build_queries()
                 results: dict[str, Any] = {}
-                for key, label, sql in build_queries():
-                    explain_json_sql = text(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {sql}")
-                    explain_text_sql = text(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) {sql}")
 
-                    # 1 warmup run
-                    conn.execute(explain_json_sql, params).scalar_one()
+                for key, label, sql in all_queries:
+                    if key in SPARSE_AUDIT_QUERY_KEYS:
+                        continue
+                    results[key] = _measure_single_query(conn, key, label, sql, params, runs)
 
-                    plan_times: list[float] = []
-                    exec_times: list[float] = []
-                    hits: list[int] = []
-                    reads: list[int] = []
-                    last_plan: dict[str, Any] = {}
-                    for _ in range(runs):
-                        raw = conn.execute(explain_json_sql, params).scalar_one()
-                        entry = raw[0] if isinstance(raw, list) else json.loads(raw)[0]
-                        plan_times.append(float(entry["Planning Time"]))
-                        exec_times.append(float(entry["Execution Time"]))
-                        hit, read = sum_buffers(entry["Plan"])
-                        hits.append(hit)
-                        reads.append(read)
-                        last_plan = entry["Plan"]
+                # Measure sparse positive-row audit queries inside a SAVEPOINT that rolls back immediately
+                # so the underlying bigdata database remains 100% untouched.
+                sparse_queries = [q for q in all_queries if q[0] in SPARSE_AUDIT_QUERY_KEYS]
+                if sparse_queries:
+                    sp = conn.begin_nested()
+                    try:
+                        conn.execute(
+                            text(
+                                "UPDATE audit_logs "
+                                "SET action = :sparse_audit_action, resource = 'tournament', resource_id = tournament_id "
+                                "WHERE mod(log_id, :sparse_audit_step) = 1"
+                            ),
+                            params,
+                        )
+                        conn.execute(text("ANALYZE audit_logs"))
+                        for key, label, sql in sparse_queries:
+                            results[key] = _measure_single_query(conn, key, label, sql, params, runs)
+                    finally:
+                        sp.rollback()
 
-                    plan_text_lines = conn.execute(explain_text_sql, params).scalars().all()
-                    scans = collect_scan_nodes(last_plan)
-                    results[key] = {
-                        "label": label,
-                        "runs": runs,
-                        "median_planning_ms": round(statistics.median(plan_times), 3),
-                        "median_execution_ms": round(statistics.median(exec_times), 3),
-                        "min_execution_ms": round(min(exec_times), 3),
-                        "max_execution_ms": round(max(exec_times), 3),
-                        "median_shared_hit": int(statistics.median(hits)),
-                        "median_shared_read": int(statistics.median(reads)),
-                        "actual_rows": int(last_plan.get("Actual Rows", 0)),
-                        "scans": scans,
-                        "plan_text": "\n".join(plan_text_lines),
-                    }
-                    print(
-                        f"[{key}] exec={results[key]['median_execution_ms']:.3f}ms "
-                        f"buf={results[key]['median_shared_hit']}h/{results[key]['median_shared_read']}r "
-                        f"scans={', '.join(scans)}",
-                        flush=True,
-                    )
+                ordered_results = {key: results[key] for key, _, _ in all_queries}
             finally:
                 tx.rollback()
 
@@ -325,15 +409,43 @@ def measure_database(db_url: str, db_name: str, runs: int, run_analyze: bool, al
             "database": db_name,
             "metadata": meta,
             "params": serializable_params,
-            "queries": results,
+            "queries": ordered_results,
         }
     finally:
         engine.dispose()
 
 
+def _format_rows_cell(entry: dict[str, Any]) -> str:
+    actual = int(entry.get("actual_rows", 0))
+    matched = int(entry.get("matched_rows", actual))
+    if matched != actual:
+        return f"{matched:,} (count)"
+    return f"{actual:,}"
+
+
 def compare_reports(before_path: Path, after_path: Path) -> str:
     before = json.loads(before_path.read_text(encoding="utf-8"))
     after = json.loads(after_path.read_text(encoding="utf-8"))
+
+    before_params = before.get("params", {})
+    after_params = after.get("params", {})
+    if before_params != after_params:
+        all_keys = sorted(set(before_params) | set(after_params))
+        diffs = [
+            f"{k}: before={before_params.get(k)!r} != after={after_params.get(k)!r}"
+            for k in all_keys
+            if before_params.get(k) != after_params.get(k)
+        ]
+        raise ValueError(f"Benchmark params mismatch between reports: {'; '.join(diffs)}")
+
+    before_keys = list(before["queries"].keys())
+    after_keys = list(after["queries"].keys())
+    if set(before_keys) != set(after_keys):
+        raise ValueError(
+            f"Benchmark query sets differ: before_only={sorted(set(before_keys) - set(after_keys))}, "
+            f"after_only={sorted(set(after_keys) - set(before_keys))}"
+        )
+
     lines = [
         f"### Database: `{after['database']}` (`{before['metadata']['alembic_version']}` -> `{after['metadata']['alembic_version']}`)",
         "",
@@ -341,11 +453,20 @@ def compare_reports(before_path: Path, after_path: Path) -> str:
         f"- **DB size after:** `{after['metadata']['database_bytes']:,}` bytes "
         f"(delta: `+{after['metadata']['database_bytes'] - before['metadata']['database_bytes']:,}` bytes)",
         "",
-        "| Query | Before (ms) | After (ms) | Speedup | Before Buffers (hit/read) | After Buffers (hit/read) | Before Scan | After Scan |",
-        "|---|---:|---:|---:|---:|---:|---|---|",
+        "| Query | Rows | Before (ms) | After (ms) | Speedup | Before Buffers (hit/read) | After Buffers (hit/read) | Before Scan | After Scan |",
+        "|---|---:|---:|---:|---:|---:|---:|---|---|",
     ]
     for key, bq in before["queries"].items():
         aq = after["queries"][key]
+        b_actual = int(bq.get("actual_rows", 0))
+        a_actual = int(aq.get("actual_rows", 0))
+        b_matched = int(bq.get("matched_rows", b_actual))
+        a_matched = int(aq.get("matched_rows", a_actual))
+        if b_actual != a_actual or b_matched != a_matched:
+            raise ValueError(
+                f"Matched/actual row count mismatch for query {key!r}: "
+                f"before=({b_matched}/{b_actual}) != after=({a_matched}/{a_actual})"
+            )
         b_ms = bq["median_execution_ms"]
         a_ms = aq["median_execution_ms"]
         speedup = f"{(b_ms / a_ms):.1f}x" if a_ms > 0 else "inf"
@@ -354,7 +475,8 @@ def compare_reports(before_path: Path, after_path: Path) -> str:
         b_scan = ", ".join(bq["scans"])
         a_scan = ", ".join(aq["scans"])
         lines.append(
-            f"| `{key}` | {b_ms:.3f} | {a_ms:.3f} | **{speedup}** | {b_buf} | {a_buf} | `{b_scan}` | `{a_scan}` |"
+            f"| `{key}` | {_format_rows_cell(aq)} | {b_ms:.3f} | {a_ms:.3f} | **{speedup}** | "
+            f"{b_buf} | {a_buf} | `{b_scan}` | `{a_scan}` |"
         )
     return "\n".join(lines)
 
@@ -367,6 +489,7 @@ def main() -> None:
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--analyze", action="store_true")
     parser.add_argument("--allow-non-bigdata", action="store_true")
+    parser.add_argument("--params-from", type=Path, default=None)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--before", type=Path)
     parser.add_argument("--after", type=Path)
@@ -374,7 +497,14 @@ def main() -> None:
 
     if args.mode == "measure":
         db_url = args.db_url or get_settings().DATABASE_URL
-        data = measure_database(db_url, args.db_name, args.runs, args.analyze, args.allow_non_bigdata)
+        data = measure_database(
+            db_url,
+            args.db_name,
+            args.runs,
+            args.analyze,
+            args.allow_non_bigdata,
+            params_from=args.params_from,
+        )
         payload = json.dumps(data, ensure_ascii=False, indent=2)
         if args.output:
             args.output.write_text(payload + "\n", encoding="utf-8")
