@@ -2,11 +2,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from config.database import get_db
+from config.settings import get_settings
+from core.rate_limit import RateLimiter
 from main import create_app
 
 
 @pytest.fixture
-def client(base_session_factory):
+def client(base_session_factory, monkeypatch):
+    monkeypatch.setattr(get_settings(), "CORS_ORIGINS", ["https://client.example"])
     app = create_app()
 
     def override_db():
@@ -52,6 +55,7 @@ def test_register_login_and_get_current_user(client):
         json={"username": "smoke-user", "password": "Smoke-test-password-1"},
     )
     assert login.status_code == 200
+    assert login.headers["cache-control"] == "no-store"
     token = login.json()["access_token"]
     assert login.json()["token_type"] == "bearer"
     assert login.json()["user"]["role"] == "VIEWER"
@@ -85,3 +89,35 @@ def test_registration_rejects_invalid_payload(client):
         },
     )
     assert response.status_code == 422
+
+
+def test_login_rate_limit_closes_and_reopens_the_window(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "LOGIN_RATE_LIMIT_PER_MINUTE", 2)
+    now = [0.0]
+    client.app.state.login_limiter = RateLimiter(clock=lambda: now[0])
+    data = {"username": "fixture-user", "password": "fixture-password"}
+    origin = "https://client.example"
+    for _ in range(2):
+        response = client.post("/api/v1/auth/login", json=data)
+        assert response.status_code == 401
+        assert response.headers["cache-control"] == "no-store"
+
+    response = client.post("/api/v1/auth/login", json=data, headers={"Origin": origin})
+    assert response.status_code == 429
+    assert int(response.headers["retry-after"]) > 0
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert "retry-after" in response.headers["access-control-expose-headers"].lower()
+
+    now[0] += 60
+    assert client.post("/api/v1/auth/login", json=data).status_code == 401
+
+
+def test_security_headers_on_health_docs_and_errors(client):
+    for path, code in (("/health", 200), ("/docs", 200), ("/api/v1/auth/me", 401), ("/not-found", 404)):
+        response = client.get(path)
+        assert response.status_code == code
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["x-frame-options"] == "DENY"
+        assert response.headers["content-security-policy"] == "frame-ancestors 'none'"
+        assert response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
