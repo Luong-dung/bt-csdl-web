@@ -78,6 +78,18 @@ def stored_standings(db: Session, bracket: TournamentBracket) -> dict[int, dict]
     return stats
 
 
+def bracket_standings(db: Session, bracket: TournamentBracket) -> tuple[str, list[int], dict[int, dict]]:
+    """Public table: (status, team ids in display order, stats). COMPLETED reads the stored snapshot
+    (W48-04) and falls back to deriving; otherwise derived from results in one SELECT."""
+    stored = (stored_standings(db, bracket)
+              if db.get(Tournament, bracket.tournament_id).status == 'COMPLETED' else None)
+    if stored is not None:
+        status, stats = 'FINAL', stored
+    else:
+        status, stats = derive_standings(bracket, bracket_result_rows(db, bracket))
+    return status, standing_order(bracket, stats), stats
+
+
 def finalize_standings(db: Session, tournament: Tournament, user: User) -> int:
     """Write the final table in the caller's transaction (tournament already locked and checked by
     ``tournament_completion_error``). No bracket → nothing to rank, nothing written. Idempotent."""

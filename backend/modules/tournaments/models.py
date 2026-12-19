@@ -30,6 +30,9 @@ class Tournament(Base):
         CheckConstraint("end_date IS NULL OR end_date >= start_date", name="ck_tournaments_dates"),
         CheckConstraint("roster_locked_at IS NOT NULL OR roster_locked_by IS NULL",
                         name="ck_tournaments_roster_lock"),
+        Index("ix_tournaments_start_id", "start_date", "tournament_id"),
+        Index("ix_tournaments_status_start_id", "status", "start_date", "tournament_id"),
+        Index("ix_tournaments_game_start_id", "game_id", "start_date", "tournament_id"),
     )
 
 
@@ -109,7 +112,34 @@ class Match(Base):
         Index("ix_matches_tournament_stage", "tournament_id", "stage_id", "round_no", "match_id"),
         Index("ix_matches_team1", "team1_id"),
         Index("ix_matches_team2", "team2_id"),
+        Index("ix_matches_status_scheduled_id", "status", "scheduled_at", "match_id"),
         UniqueConstraint('match_id', 'tournament_id', 'stage_id', name='uq_matches_bracket_identity'),
+    )
+
+
+class MatchGame(Base):
+    """W49-05: per-game score of a best-of series, written once with the match result.
+
+    The series score stays on ``matches``; rows here are optional detail. Business rules that span
+    rows (game count = series score, winner_id is one of the match teams, series decided by the last
+    game) live in ``core.match_games`` because a CHECK cannot see other rows.
+    Keep names/expressions in sync with migration j49a05b00001 and database/schema_postgres.sql.
+    """
+    __tablename__ = 'match_games'
+    game_id = Column(Integer, primary_key=True)
+    match_id = Column(Integer, ForeignKey('matches.match_id', ondelete='CASCADE',
+                                          name='fk_match_games_match'), nullable=False)
+    game_no = Column(Integer, nullable=False)
+    score_team1 = Column(Integer, nullable=False)
+    score_team2 = Column(Integer, nullable=False)
+    winner_id = Column(Integer, ForeignKey('teams.team_id', ondelete='RESTRICT',
+                                           name='fk_match_games_winner'), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    __table_args__ = (
+        UniqueConstraint('match_id', 'game_no', name='uq_match_games_match_game'),
+        CheckConstraint('game_no BETWEEN 1 AND 7', name='ck_match_games_game_no'),
+        CheckConstraint('score_team1 >= 0 AND score_team2 >= 0', name='ck_match_games_scores'),
+        CheckConstraint('score_team1 <> score_team2', name='ck_match_games_no_draw'),
     )
 
 

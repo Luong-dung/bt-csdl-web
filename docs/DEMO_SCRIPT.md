@@ -132,7 +132,7 @@ Mở trình duyệt tại <http://127.0.0.1:5173> (và có thể mở sẵn <htt
    - **Chỉ ra:** `demo_referee` có `role` tài khoản gốc là `VIEWER`, **không** thấy nút sửa thông tin giải, duyệt đơn hay xóa giải, nhưng tại sơ đồ Bracket có quyền **Bắt đầu** và **Nhập kết quả** cho các trận của giải này.
 3. Tại vòng 1 (`bracket-round-1`), tìm **Bán kết 2** (đang `PENDING`):
    - Bấm **Bắt đầu** → trạng thái chuyển `ONGOING`.
-   - Bấm **Nhập kết quả**, nhập tỉ số **`2` - `1`**, xem preview đội thắng → bấm **Xác nhận & Lưu kết quả**.
+   - Bấm **Nhập kết quả**, điền tỉ số **2–1** và bật **Nhập điểm từng ván**. Nhập ba ván BO3 theo thứ tự **13–9**, **10–13**, **13–11**, kiểm tra tên đội thắng rồi bấm **Xác nhận & Lưu kết quả**. Mở **Điểm từng ván (3)** trên trận trong bracket để đối chiếu. Khán giả cũng xem được bảng này ở danh sách trận.
    - **Chỉ ra:** Đội thắng tự động điền vào **Slot 2 trận Chung kết** (thay `TBD`); bảng xếp hạng `PROVISIONAL` cập nhật đội thua về **Đồng hạng #3**.
 4. Tại vòng 2 (`bracket-round-2`), bấm **Bắt đầu** trận **Chung kết** → **Nhập kết quả** **`2` - `0`** → xác nhận lưu.
    - **Chỉ ra:** Bảng xếp hạng chuyển sang badge **Chính thức (Đã chốt chung kết)** với `#1 (Vô địch)` và `#2 (Á quân)`.

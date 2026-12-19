@@ -7,6 +7,8 @@ import {
   AdminRoleAssignmentsSection,
 } from "./AdminDashboardSection";
 import { ChatOpenTarget, ChatWidget } from "./ChatWidget";
+import { MatchResultForm, type ResultPayload } from "./MatchResultForm";
+import { MatchGameScores, MatchGameScoresStatus, useMatchGames } from "./MatchGameScores";
 import "./styles.css";
 
 type User = { id: number; username: string; email?: string; role: string };
@@ -725,6 +727,13 @@ export default function App() {
   const [tournamentDeleteError, setTournamentDeleteError] = useState("");
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [selectedTournament, setSelectedTournament] = useState<Tournament | null>(null);
+  const [pendingChatScroll, setPendingChatScroll] = useState<{
+    target: ChatOpenTarget;
+    viewVersion: number;
+    sessionVersion: number;
+  } | null>(null);
+  const tournamentDetailRef = useRef<HTMLDivElement>(null);
+  const tournamentBracketRef = useRef<HTMLDivElement>(null);
   const [tournamentCapabilities, setTournamentCapabilities] = useState<TournamentCapabilities | null>(null);
   const [tournamentLoading, setTournamentLoading] = useState(false);
   const tournamentListVersion = useRef(0);
@@ -869,6 +878,21 @@ export default function App() {
   const [scoringSource, setScoringSource] = useState<"bracket" | "list" | null>(null);
 
   const [matches, setMatches] = useState<MatchItem[]>([]);
+  const completedBracketMatchCount = useMemo(
+    () => bracketData?.matches.filter((node) => node.match.status === "COMPLETED" && node.match.result !== null).length ?? 0,
+    [bracketData]
+  );
+  const completedListMatchCount = useMemo(
+    () => matches.filter((match) => match.status === "COMPLETED" && match.result !== null).length,
+    [matches]
+  );
+  const completedMatchIds = useMemo(() => {
+    const visible = [...matches, ...(bracketData?.matches.map((node) => node.match) ?? [])];
+    return [...new Set(visible.filter((match) => match.status === "COMPLETED").map((match) => match.match_id))].sort(
+      (a, b) => a - b
+    );
+  }, [matches, bracketData]);
+  const gameScores = useMatchGames(API, selectedTournament?.tournament_id, completedMatchIds);
   const [matchesTotal, setMatchesTotal] = useState(0);
   const [matchesPage, setMatchesPage] = useState(0);
   const [matchesLoading, setMatchesLoading] = useState(false);
@@ -895,8 +919,6 @@ export default function App() {
   const [editMatchScheduledAt, setEditMatchScheduledAt] = useState("");
   const [editMatchFormError, setEditMatchFormError] = useState("");
   const [scoringMatchId, setScoringMatchId] = useState<number | null>(null);
-  const [scoreTeam1Input, setScoreTeam1Input] = useState("");
-  const [scoreTeam2Input, setScoreTeam2Input] = useState("");
   const [resultFormError, setResultFormError] = useState("");
 
   const [registrationTotal, setRegistrationTotal] = useState(0);
@@ -1059,8 +1081,6 @@ export default function App() {
     setEditMatchFormError("");
     setScoringMatchId(null);
     setScoringSource(null);
-    setScoreTeam1Input("");
-    setScoreTeam2Input("");
     setResultFormError("");
   };
 
@@ -3447,8 +3467,6 @@ export default function App() {
       if (scoringMatchId === match.match_id) {
         setScoringMatchId(null);
         setScoringSource(null);
-        setScoreTeam1Input("");
-        setScoreTeam2Input("");
         setResultFormError("");
       }
       const nextPage = matches.length === 1 && matchesPage > 0 ? matchesPage - 1 : matchesPage;
@@ -3657,8 +3675,6 @@ export default function App() {
       if (scoringMatchId === match.match_id) {
         setScoringMatchId(null);
         setScoringSource(null);
-        setScoreTeam1Input("");
-        setScoreTeam2Input("");
         setResultFormError("");
       }
       setMatchesNotice("Đã hủy trận đấu.");
@@ -3724,30 +3740,12 @@ export default function App() {
     }
   };
 
-  const handleSubmitMatchResult = async (match: MatchItem, e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const handleSubmitMatchResult = async (match: MatchItem, result: ResultPayload) => {
     if (!token || !selectedTournament) return;
     const startingSession = sessionVersion.current;
     const startingToken = token;
     const currentTournamentId = selectedTournament.tournament_id;
     const currentTournamentVersion = tournamentViewVersion.current;
-
-    const rawScore1 = scoreTeam1Input.trim();
-    const rawScore2 = scoreTeam2Input.trim();
-    if (!/^\d+$/.test(rawScore1) || !/^\d+$/.test(rawScore2)) {
-      setResultFormError("Tỉ số của hai đội phải là số nguyên không âm (>= 0).");
-      return;
-    }
-    const score1 = Number(rawScore1);
-    const score2 = Number(rawScore2);
-    if (!Number.isSafeInteger(score1) || !Number.isSafeInteger(score2) || score1 < 0 || score2 < 0) {
-      setResultFormError("Tỉ số của hai đội phải là số nguyên không âm (>= 0).");
-      return;
-    }
-    if (score1 === score2) {
-      setResultFormError("W45 không hỗ trợ kết quả hòa: tỉ số hai đội phải khác nhau.");
-      return;
-    }
 
     setMatchActionLoading(true);
     setResultFormError("");
@@ -3757,10 +3755,7 @@ export default function App() {
         `/tournaments/${currentTournamentId}/matches/${match.match_id}/result`,
         {
           method: "PUT",
-          body: JSON.stringify({
-            score_team1: score1,
-            score_team2: score2,
-          }),
+          body: JSON.stringify(result),
         },
         startingToken
       );
@@ -3773,8 +3768,6 @@ export default function App() {
       }
       setScoringMatchId(null);
       setScoringSource(null);
-      setScoreTeam1Input("");
-      setScoreTeam2Input("");
       setResultFormError("");
       setMatchesNotice("Đã ghi nhận kết quả trận đấu thành công.");
       await Promise.all([
@@ -5185,7 +5178,7 @@ export default function App() {
     }
   };
 
-  const viewTournament = async (tournamentId: number) => {
+  const viewTournament = async (tournamentId: number, chatTarget?: ChatOpenTarget) => {
     const version = ++tournamentViewVersion.current;
     const sessionV = sessionVersion.current;
     setError("");
@@ -5248,6 +5241,10 @@ export default function App() {
         bracketPromise,
       ]);
       if (tournamentViewVersion.current !== version || sessionVersion.current !== sessionV) return;
+
+      if (chatTarget) {
+        setPendingChatScroll({ target: chatTarget, viewVersion: version, sessionVersion: sessionV });
+      }
 
       if (token && approvedData?.list && (caps?.can_manage || caps?.can_lock_roster)) {
         void loadApprovedTeamRosterStatuses(tournamentId, approvedData.list, token, version, sessionV);
@@ -5313,8 +5310,6 @@ export default function App() {
         setEditingMatchEditableFields([]);
         setScoringMatchId(null);
         setScoringSource(null);
-        setScoreTeam1Input("");
-        setScoreTeam2Input("");
         setResultFormError("");
       }
       const currentMatches = matchesRef.current;
@@ -5476,21 +5471,19 @@ export default function App() {
     }
   };
 
-  const openTournamentFromChat = async (tournamentId: number, target: ChatOpenTarget) => {
-    await viewTournament(tournamentId);
-    setTimeout(() => {
-      const targetEl =
-        target === "bracket"
-          ? document.querySelector('[data-testid="tournament-bracket-section"]') ??
-            document.querySelector(".tournament-detail") ??
-            document.getElementById("tournaments")
-          : document.querySelector(".tournament-detail") ??
-            document.getElementById("tournaments");
-      if (targetEl) {
-        targetEl.scrollIntoView();
-      }
-    }, 80);
-  };
+  useEffect(() => {
+    if (!pendingChatScroll) return;
+    if (
+      pendingChatScroll.viewVersion !== tournamentViewVersion.current ||
+      pendingChatScroll.sessionVersion !== sessionVersion.current
+    ) return;
+
+    const target = pendingChatScroll.target === "bracket"
+      ? tournamentBracketRef.current ?? tournamentDetailRef.current
+      : tournamentDetailRef.current;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target?.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth" });
+  }, [pendingChatScroll]);
 
   return (
     <>
@@ -6368,7 +6361,7 @@ export default function App() {
             {globalCapabilities?.can_create_tournament && <details className="tournament-create"><summary><span>+</span> {t.btnCreateTournament}</summary><form onSubmit={submitTournament} className="tournament-form">
         <label>{t.tcNameLabel}<input name="name" placeholder={t.tcNamePlaceholder} minLength={3} maxLength={150} required /></label><label>{t.tcGameLabel}<select name="game_id" defaultValue="" required onChange={(e) => setCreateTournamentGameId(e.target.value)}><option value="" disabled>{t.tcGameSelect}</option>{games.filter((game) => game.game_id > 0).map((game) => <option key={game.game_id} value={game.game_id}>{getLocalizedGameName(game.name, lang)}</option>)}</select></label><label>{t.tcFormatLabel}<select name="format" defaultValue="SINGLE_ELIM"><option value="SINGLE_ELIM">Single Elimination</option><option value="DOUBLE_ELIM">Double Elimination</option><option value="ROUND_ROBIN">Round Robin</option></select></label><label>{t.tcStartLabel}<input name="start_date" type="date" required /></label><label>{t.tcEndLabel}<input name="end_date" type="date" /></label><label>{t.tcAreaLabel}<select name="area_id" defaultValue=""><option value="">{t.tcAreaGlobal}</option>{createFormAreas.map((area) => <option key={area.area_id} value={area.area_id}>{area.name}</option>)}</select></label><label className="wide-field">{t.tcDescLabel}<textarea name="description" maxLength={2000} placeholder={t.tcDescPlaceholder} /></label><button className="button" disabled={tournamentLoading}>{t.tcSubmitBtn}</button>
       </form></details>}
-      {selectedTournament && <div className="tournament-detail">
+      {selectedTournament && <div className="tournament-detail" ref={tournamentDetailRef}>
         <div className="detail-header"><div><span className="eyebrow">{t.detailTitle}</span><h3>{selectedTournament.name}</h3><p>{games.find((game) => game.game_id === selectedTournament.game_id)?.name ?? "Game"} · {selectedTournament.format.replace("_", " ")}</p></div><button className="link-button" onClick={closeTournamentDetail}>{t.detailClose}</button></div>
                 <div className="detail-stats">
           <div><span>{t.detailStatus}</span><strong className={`status status-${selectedTournament.status.toLowerCase()}`}>{selectedTournament.status}</strong></div>
@@ -7300,7 +7293,7 @@ export default function App() {
         )}
 
         {(selectedTournament.format === "SINGLE_ELIM" || bracketData !== null || bracketViewLoading || Boolean(bracketViewError)) && (
-          <div className="bracket-view-section" data-testid="tournament-bracket-section">
+          <div className="bracket-view-section" data-testid="tournament-bracket-section" ref={tournamentBracketRef}>
             <div className="section-header">
               <div>
                 <h4>Nhánh đấu Loại trực tiếp (Bracket)</h4>
@@ -7368,6 +7361,12 @@ export default function App() {
               ) : null
             ) : (
               <>
+                <MatchGameScoresStatus
+                  scores={gameScores}
+                  visible={completedBracketMatchCount > 0}
+                  section="bracket"
+                  announce
+                />
                 <div className="bracket-tree-scroll" data-testid="bracket-tree-scroll">
                   <div className="bracket-tree" data-testid="bracket-tree">
                     {Array.from({ length: bracketData.round_count }, (_, idx) => idx + 1).map((roundIdx) => {
@@ -7409,17 +7408,6 @@ export default function App() {
                                 showCompletedResult && m.team1 !== null && m.result!.winner_id === m.team1.team_id;
                               const isTeam2Winner =
                                 showCompletedResult && m.team2 !== null && m.result!.winner_id === m.team2.team_id;
-
-                              const rawPreviewS1 = scoreTeam1Input.trim();
-                              const rawPreviewS2 = scoreTeam2Input.trim();
-                              const isPreviewValidInts =
-                                isScoring &&
-                                /^\d+$/.test(rawPreviewS1) &&
-                                /^\d+$/.test(rawPreviewS2) &&
-                                Number.isSafeInteger(Number(rawPreviewS1)) &&
-                                Number.isSafeInteger(Number(rawPreviewS2));
-                              const previewS1 = isPreviewValidInts ? Number(rawPreviewS1) : null;
-                              const previewS2 = isPreviewValidInts ? Number(rawPreviewS2) : null;
 
                               return (
                                 <div
@@ -7497,6 +7485,11 @@ export default function App() {
                                     </div>
                                   </div>
 
+                                  {showCompletedResult && (
+                                    <MatchGameScores matchId={m.match_id} team1={m.team1?.name ?? "Đội 1"}
+                                      team2={m.team2?.name ?? "Đội 2"} scores={gameScores} />
+                                  )}
+
                                   <div className="bracket-node-dest" data-testid={`bracket-node-next-${m.match_id}`}>
                                     {node.next_round !== null && node.next_position !== null && node.next_slot !== null ? (
                                       <span>
@@ -7536,8 +7529,6 @@ export default function App() {
                                             setEditMatchFormError("");
                                             setScoringSource("bracket");
                                             setScoringMatchId(m.match_id);
-                                            setScoreTeam1Input("");
-                                            setScoreTeam2Input("");
                                             setResultFormError("");
                                           }}
                                         >
@@ -7555,8 +7546,6 @@ export default function App() {
                                             setMatchFormError("");
                                             setScoringMatchId(null);
                                             setScoringSource(null);
-                                            setScoreTeam1Input("");
-                                            setScoreTeam2Input("");
                                             setResultFormError("");
                                             setEditingSource("bracket");
                                             setEditingMatchId(m.match_id);
@@ -7632,89 +7621,22 @@ export default function App() {
                                   )}
 
                                   {isScoring && (
-                                    <form
-                                      className="bracket-inline-form"
-                                      noValidate
-                                      onSubmit={(e) => void handleSubmitMatchResult(m, e)}
-                                      data-testid={`bracket-result-form-${m.match_id}`}
-                                    >
-                                      <h6>Nhập kết quả trận #{m.match_id}</h6>
-                                      {resultFormError && (
-                                        <div className="error-banner" data-testid={`bracket-result-error-${m.match_id}`}>
-                                          {resultFormError}
-                                        </div>
-                                      )}
-                                      <div className="match-result-grid">
-                                        <label>
-                                          Tỉ số {m.team1?.name ?? "Đội 1"} <span className="required">*</span>
-                                          <input
-                                            type="number"
-                                            name="score_team1"
-                                            min="0"
-                                            step="1"
-                                            placeholder="0"
-                                            value={scoreTeam1Input}
-                                            onChange={(e) => setScoreTeam1Input(e.target.value)}
-                                            disabled={matchActionLoading}
-                                          />
-                                        </label>
-                                        <label>
-                                          Tỉ số {m.team2?.name ?? "Đội 2"} <span className="required">*</span>
-                                          <input
-                                            type="number"
-                                            name="score_team2"
-                                            min="0"
-                                            step="1"
-                                            placeholder="0"
-                                            value={scoreTeam2Input}
-                                            onChange={(e) => setScoreTeam2Input(e.target.value)}
-                                            disabled={matchActionLoading}
-                                          />
-                                        </label>
-                                      </div>
-                                      {previewS1 !== null && previewS2 !== null && (
-                                        <div
-                                          className={`match-winner-preview ${
-                                            previewS1 === previewS2 ? "is-draw-warning" : "is-winner-confirmed"
-                                          }`}
-                                          data-testid={`bracket-result-winner-preview-${m.match_id}`}
-                                        >
-                                          {previewS1 === previewS2 ? (
-                                            <span>⚠️ Không hỗ trợ kết quả hòa: tỉ số hai đội phải khác nhau.</span>
-                                          ) : (
-                                            <span>
-                                              Xác nhận đội thắng:{" "}
-                                              <strong>
-                                                🏆{" "}
-                                                {previewS1 > previewS2
-                                                  ? m.team1?.name ?? "Đội 1"
-                                                  : m.team2?.name ?? "Đội 2"}
-                                              </strong>{" "}
-                                              ({previewS1} - {previewS2})
-                                            </span>
-                                          )}
-                                        </div>
-                                      )}
-                                      <div className="form-actions">
-                                        <button type="submit" className="button small" disabled={matchActionLoading}>
-                                          {matchActionLoading ? "Đang lưu..." : "Xác nhận & Lưu kết quả"}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          className="button secondary small"
-                                          disabled={matchActionLoading}
-                                          onClick={() => {
-                                            setScoringMatchId(null);
-                                            setScoringSource(null);
-                                            setScoreTeam1Input("");
-                                            setScoreTeam2Input("");
-                                            setResultFormError("");
-                                          }}
-                                        >
-                                          Hủy
-                                        </button>
-                                      </div>
-                                    </form>
+                                    <MatchResultForm
+                                      matchId={m.match_id}
+                                      team1={m.team1?.name ?? "Đội 1"}
+                                      team2={m.team2?.name ?? "Đội 2"}
+                                      source="bracket"
+                                      saving={matchActionLoading}
+                                      canSubmit={canSubmitMatchResult}
+                                      error={resultFormError}
+                                      onError={setResultFormError}
+                                      onSave={result => void handleSubmitMatchResult(m, result)}
+                                      onCancel={() => {
+                                        setScoringMatchId(null);
+                                        setScoringSource(null);
+                                        setResultFormError("");
+                                      }}
+                                    />
                                   )}
                                 </div>
                               );
@@ -7904,8 +7826,6 @@ export default function App() {
                     setEditingMatchEditableFields([]);
                     setEditMatchFormError("");
                     setScoringMatchId(null);
-                    setScoreTeam1Input("");
-                    setScoreTeam2Input("");
                     setResultFormError("");
                     setNewMatchStageId(stages[0] ? String(stages[0].stage_id) : "");
                     setNewMatchRoundNo("1");
@@ -8127,6 +8047,12 @@ export default function App() {
             </p>
           ) : (
             <>
+              <MatchGameScoresStatus
+                scores={gameScores}
+                visible={completedListMatchCount > 0}
+                section="matches"
+                announce={completedBracketMatchCount === 0}
+              />
               <div className="match-list" data-testid="match-list">
                 {matches.map((match) => {
                   const isEditing = editingMatchId === match.match_id && editingSource !== "bracket";
@@ -8156,17 +8082,6 @@ export default function App() {
                     showCompletedResult && match.team1 !== null && match.result!.winner_id === match.team1.team_id;
                   const isTeam2Winner =
                     showCompletedResult && match.team2 !== null && match.result!.winner_id === match.team2.team_id;
-
-                  const rawPreviewS1 = scoreTeam1Input.trim();
-                  const rawPreviewS2 = scoreTeam2Input.trim();
-                  const isPreviewValidInts =
-                    isScoring &&
-                    /^\d+$/.test(rawPreviewS1) &&
-                    /^\d+$/.test(rawPreviewS2) &&
-                    Number.isSafeInteger(Number(rawPreviewS1)) &&
-                    Number.isSafeInteger(Number(rawPreviewS2));
-                  const previewS1 = isPreviewValidInts ? Number(rawPreviewS1) : null;
-                  const previewS2 = isPreviewValidInts ? Number(rawPreviewS2) : null;
 
                   return (
                     <div
@@ -8387,8 +8302,6 @@ export default function App() {
                                         setEditMatchFormError("");
                                         setScoringSource("list");
                                         setScoringMatchId(match.match_id);
-                                        setScoreTeam1Input("");
-                                        setScoreTeam2Input("");
                                         setResultFormError("");
                                       }}
                                     >
@@ -8406,8 +8319,6 @@ export default function App() {
                                         setMatchFormError("");
                                         setScoringMatchId(null);
                                         setScoringSource(null);
-                                        setScoreTeam1Input("");
-                                        setScoreTeam2Input("");
                                         setResultFormError("");
                                         setEditingSource("list");
                                         setEditingMatchId(match.match_id);
@@ -8450,90 +8361,28 @@ export default function App() {
                             </div>
                           </div>
 
+                          {showCompletedResult && (
+                            <MatchGameScores matchId={match.match_id} team1={match.team1?.name ?? "Đội 1"}
+                              team2={match.team2?.name ?? "Đội 2"} scores={gameScores} />
+                          )}
+
                           {isScoring && (
-                            <form
-                              className="match-inline-result-form"
-                              noValidate
-                              onSubmit={(e) => void handleSubmitMatchResult(match, e)}
-                              data-testid={`match-result-form-${match.match_id}`}
-                            >
-                              <h5>Nhập kết quả trận đấu #{match.match_id}</h5>
-                              {resultFormError && (
-                                <div className="error-banner" data-testid={`match-result-error-${match.match_id}`}>
-                                  {resultFormError}
-                                </div>
-                              )}
-                              <div className="match-result-grid">
-                                <label>
-                                  Tỉ số {match.team1?.name ?? "Đội 1"} <span className="required">*</span>
-                                  <input
-                                    type="number"
-                                    name="score_team1"
-                                    min="0"
-                                    step="1"
-                                    placeholder="0"
-                                    value={scoreTeam1Input}
-                                    onChange={(e) => setScoreTeam1Input(e.target.value)}
-                                    disabled={matchActionLoading}
-                                  />
-                                </label>
-                                <label>
-                                  Tỉ số {match.team2?.name ?? "Đội 2"} <span className="required">*</span>
-                                  <input
-                                    type="number"
-                                    name="score_team2"
-                                    min="0"
-                                    step="1"
-                                    placeholder="0"
-                                    value={scoreTeam2Input}
-                                    onChange={(e) => setScoreTeam2Input(e.target.value)}
-                                    disabled={matchActionLoading}
-                                  />
-                                </label>
-                              </div>
-                              {previewS1 !== null && previewS2 !== null && (
-                                <div
-                                  className={`match-winner-preview ${
-                                    previewS1 === previewS2 ? "is-draw-warning" : "is-winner-confirmed"
-                                  }`}
-                                  data-testid={`match-result-winner-preview-${match.match_id}`}
-                                >
-                                  {previewS1 === previewS2 ? (
-                                    <span>⚠️ W45 không hỗ trợ kết quả hòa: tỉ số hai đội phải khác nhau.</span>
-                                  ) : (
-                                    <span>
-                                      Xác nhận đội thắng:{" "}
-                                      <strong>
-                                        🏆{" "}
-                                        {previewS1 > previewS2
-                                          ? match.team1?.name ?? "Đội 1"
-                                          : match.team2?.name ?? "Đội 2"}
-                                      </strong>{" "}
-                                      ({previewS1} - {previewS2})
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                              <div className="form-actions">
-                                <button type="submit" className="button small" disabled={matchActionLoading}>
-                                  {matchActionLoading ? "Đang lưu..." : "Xác nhận & Lưu kết quả"}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="button secondary small"
-                                  disabled={matchActionLoading}
-                                  onClick={() => {
-                                    setScoringMatchId(null);
-                                    setScoringSource(null);
-                                    setScoreTeam1Input("");
-                                    setScoreTeam2Input("");
-                                    setResultFormError("");
-                                  }}
-                                >
-                                  Hủy
-                                </button>
-                              </div>
-                            </form>
+                            <MatchResultForm
+                              matchId={match.match_id}
+                              team1={match.team1?.name ?? "Đội 1"}
+                              team2={match.team2?.name ?? "Đội 2"}
+                              source="match"
+                              saving={matchActionLoading}
+                              canSubmit={canSubmitMatchResult}
+                              error={resultFormError}
+                              onError={setResultFormError}
+                              onSave={result => void handleSubmitMatchResult(match, result)}
+                              onCancel={() => {
+                                setScoringMatchId(null);
+                                setScoringSource(null);
+                                setResultFormError("");
+                              }}
+                            />
                           )}
                         </>
                       )}
@@ -9751,6 +9600,6 @@ export default function App() {
     </div>
   )}
 
-  <ChatWidget apiBase={API} onOpenTournament={openTournamentFromChat} />
+  <ChatWidget apiBase={API} onOpenTournament={viewTournament} />
   </>);
 }

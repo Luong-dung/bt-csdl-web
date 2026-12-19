@@ -176,8 +176,8 @@ def test_chat_widget_flow_links_dedup_retry_503_hide_and_390px(
         bracket_link.click()
         expect(page.locator(".tournament-detail")).to_contain_text(tname)
         expect(
-            page.locator('[data-testid="tournament-bracket-section"]')
-        ).to_be_visible()
+            page.get_by_test_id("tournament-bracket-section").get_by_role("heading", level=4)
+        ).to_be_in_viewport()
 
         # 3. Subsequent question reuses session_id, retries 503 & 429 cleanly
         call_sequence = {"step": 0}

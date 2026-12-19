@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import select
 
 from modules.tournaments.models import Match, Tournament
-from routes.brackets import derive_standings, standing_order
+from core.standings import derive_standings, standing_order
 from test_bracket_create import add_teams, create, preview, url
 from test_bracket_foundation import bracket_case
 from test_catalog_api import session_factory

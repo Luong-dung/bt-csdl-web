@@ -12,7 +12,7 @@ from modules.chatbot.client import ChatUnavailable
 from modules.chatbot.models import ChatMessage
 from modules.chatbot.rate_limit import RateLimiter
 from modules.chatbot.service import FALLBACK_ANSWER, TOO_MANY_ROUNDS, run_chat
-from modules.chatbot.tools import TOOLS, run_tool, tool_schemas
+from modules.chatbot.tools import TOO_LONG, TOOLS, run_tool, tool_schemas
 from modules.tournaments.models import Tournament
 from routes.chat import get_chat_client, get_rate_limiter
 from test_catalog_api import session_factory  # noqa: F401  (fixture)
@@ -150,12 +150,12 @@ def test_calls_past_the_per_round_cap_get_an_error(session_factory):
     assert all('error' in json.loads(m['content']) for m in replies[5:])
 
 
-def test_long_tool_results_are_truncated(session_factory, tournaments):
+def test_too_long_tool_results_become_a_valid_json_error(session_factory, tournaments):
     fake = FakeClient({'tool_calls': [tool_call('search_tournaments', {})]}, {'content': ''})
     with session_factory() as db:
         result = run_chat(db, fake, 'x', max_tool_rounds=4, max_tool_result_chars=50)
     tool_reply = fake.calls[1]['messages'][3]['content']
-    assert tool_reply.endswith('…(đã cắt bớt)') and len(tool_reply) < 70
+    assert tool_reply == TOO_LONG and 'Kết quả quá dài' in json.loads(tool_reply)['error']
     assert result.answer == FALLBACK_ANSWER  # empty content after tools
 
 

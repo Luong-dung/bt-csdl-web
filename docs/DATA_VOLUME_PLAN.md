@@ -89,3 +89,53 @@ Database thử nghiệm tạo riêng và đã xóa sau khi đo. Dữ liệu đo 
 - Script sinh dữ liệu (seed cố định, in tiến độ từng bảng, kiểm tra ràng buộc sau khi nạp) và hướng dẫn chạy.
 - Báo cáo: số dòng/dung lượng thật từng bảng, thời gian nạp, kích thước `pg_dump -Fc`.
 - `EXPLAIN ANALYZE` các truy vấn chính (danh sách giải, standings, nhật ký audit có phân trang/đếm, đăng nhập) trước/sau index; xử lý truy vấn chậm.
+
+## 8. Chạy bộ sinh W49-06 trên PostgreSQL local
+
+Từ `backend`, dùng môi trường Python của dự án và cấu hình kết nối PostgreSQL local trong `.env`. Tài khoản PostgreSQL cần quyền tạo database, và `pg_dump` cần có trên `PATH` nếu chọn xuất dump. Database ở quy mô đầy đủ là `esports_tournament_bigdata`. Bản 1/100 dùng `esports_tournament_bigdata_pilot_100`. Công cụ dùng một database mới mỗi lần. Có thể thêm `--suffix retry` hoặc `--suffix verify` để chạy một lần khác với tên riêng.
+
+```powershell
+python seed_bigdata.py --divisor 100 --report "$env:TEMP/w49-06-pilot.json"
+python seed_bigdata.py --divisor 1 --report "$env:TEMP/w49-06-full.json"
+```
+
+Thêm `--dump "$env:TEMP/w49-06-full.dump"` để đo archive `pg_dump -Fc`. Nếu `pg_dump` chưa có trên `PATH`, chỉ định đường dẫn bằng `--pg-dump`. Để chạy backend trên dữ liệu phục vụ W49-08, đặt `DB_NAME=esports_tournament_bigdata` trong môi trường của tiến trình backend local. Nên dùng tài khoản giả lập `sim_user_0000001` cho test API cần quyền admin. Mật khẩu giả lập nằm trong bộ sinh và chỉ dành cho môi trường local.
+
+Bộ sinh áp dụng Alembic và seed danh mục có sẵn. Tên và câu hỏi tổng hợp được xây từ mẫu trong SQL. `--seed` mặc định là `4906`, mốc thời gian `--as-of` mặc định là `2026-12-06` và `--batch` mặc định là 2.000 giải/lô. Dữ liệu nghiệp vụ được tạo từ các tham số này trên cùng phiên bản PostgreSQL. Kết quả BO3 dựa vào sức mạnh nền của đội, phong độ theo thời gian và một giá trị ngẫu nhiên ổn định. Dữ liệu quy mô lớn là dữ liệu tổng hợp, sinh bằng script, tên là giả. Liquipedia không tham gia vào quá trình này.
+
+Quy mô đầy đủ dùng 68.000 giải, 16 đội đã duyệt, 4 đơn trạng thái khác và 15 trận mỗi giải. Một log được tạo cho mỗi trận hoàn tất để `audit_logs` là bảng thứ chín đạt một triệu dòng. Bảng xếp hạng chỉ ghi cho giải hoàn tất. Sau khi nạp, script kiểm tra quan hệ đơn đăng ký với game, roster với thành viên và đơn đã duyệt, đường đi của đội thắng trong bracket, thời điểm và trạng thái trận, tỷ số từng ván BO3, đội vô địch và số dòng bảng xếp hạng. Script báo số dòng chính xác và dung lượng gồm heap, index và TOAST từng bảng.
+
+## 9. Số đo W49-06 trên PostgreSQL 18.6 Windows
+
+| Quy mô | Nạp dữ liệu | Kiểm tra và đo | Dung lượng DB | Dump nén | Tạo dump |
+|---|---:|---:|---:|---:|---:|
+| 1/100 | 5,52 s, gồm `ANALYZE` | 2,32 s | 38.691.343 byte | 1.616.800 byte | 0,68 s |
+| Đầy đủ | 1.837,4 s tới commit lô cuối, trước `ANALYZE` | 46,15 s | 2.788.710.079 byte | 200.965.311 byte | 46,09 s |
+
+Bản đầy đủ có **15.796.324 dòng** trong **23 bảng ứng dụng**, với **9 bảng từ một triệu dòng**. Số đo kiểm tra của bản đầy đủ dùng truy vấn đã tối ưu sau khi dừng truy vấn đọc cũ. Dữ liệu đã nạp được giữ nguyên. Hai lượt pilot với batch 137 và 2.000 cho cùng fingerprint dữ liệu nghiệp vụ ở 6 bảng đối chiếu. Đăng nhập và 6 đường đọc API trả 200 trên cả pilot và bản đầy đủ, gồm lọc giải, bracket, bảng xếp hạng, lịch trận, điểm từng ván và audit.
+
+| Bảng | Dòng 1/100 | Byte 1/100 | Dòng đầy đủ | Byte đầy đủ |
+|---|---:|---:|---:|---:|
+| `audit_logs` | 10.022 | 5.087.232 | 1.002.320 | 495.656.960 |
+| `bracket_matches` | 10.200 | 1.622.016 | 1.020.000 | 155.574.272 |
+| `chat_messages` | 500 | 237.568 | 50.000 | 13.697.024 |
+| `competition_areas` | 31 | 57.344 | 31 | 57.344 |
+| `countries` | 8 | 40.960 | 8 | 40.960 |
+| `games` | 5 | 57.344 | 5 | 57.344 |
+| `match_games` | 25.097 | 2.703.360 | 2.505.701 | 263.643.136 |
+| `matches` | 10.200 | 2.154.496 | 1.020.000 | 203.956.224 |
+| `organizations` | 100 | 40.960 | 10.000 | 1.490.944 |
+| `permissions` | 5 | 57.344 | 5 | 57.344 |
+| `publishers` | 2 | 40.960 | 2 | 40.960 |
+| `role_assignments` | 680 | 196.608 | 68.000 | 11.100.160 |
+| `role_permissions` | 6 | 40.960 | 6 | 40.960 |
+| `roles` | 6 | 57.344 | 6 | 57.344 |
+| `stages` | 680 | 172.032 | 68.000 | 9.297.920 |
+| `team_memberships` | 10.000 | 1.548.288 | 1.000.000 | 146.472.960 |
+| `teams` | 500 | 139.264 | 50.000 | 6.987.776 |
+| `tournament_brackets` | 680 | 278.528 | 68.000 | 18.931.712 |
+| `tournament_registrations` | 13.600 | 2.293.760 | 1.360.000 | 218.578.944 |
+| `tournament_rosters` | 54.400 | 7.872.512 | 5.440.000 | 770.777.088 |
+| `tournament_standings` | 10.656 | 991.232 | 1.066.240 | 95.936.512 |
+| `tournaments` | 680 | 204.800 | 68.000 | 15.507.456 |
+| `users` | 10.000 | 3.629.056 | 1.000.000 | 351.010.816 |
