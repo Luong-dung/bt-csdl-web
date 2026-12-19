@@ -1,4 +1,4 @@
-"""W49-01: in-process sliding-window limit per client (enough for one backend process)."""
+"""In-process sliding-window rate limit per client."""
 import time
 from collections import deque
 from threading import Lock

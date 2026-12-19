@@ -1,7 +1,9 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from config.settings import get_settings
+from core.rate_limit import RateLimiter
 from middleware.capabilities import PermissionCacheMiddleware
+from middleware.security_headers import SecurityHeadersMiddleware
 from routes.admin_dashboard import router as admin_dashboard_router
 from routes.admin_roles import router as admin_role_router
 from routes.audit_logs import router as audit_log_router
@@ -28,6 +30,7 @@ def create_app() -> FastAPI:
         title=settings.PROJECT_NAME,
         version=settings.VERSION,
     )
+    app.state.login_limiter = RateLimiter()
 
     app.add_middleware(
         CORSMiddleware,
@@ -35,11 +38,12 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        # Pagination totals must be readable by the browser client.
-        expose_headers=["X-Total-Count"],
+        # Browser clients read pagination totals and rate-limit wait times.
+        expose_headers=["X-Total-Count", "Retry-After"],
     )
 
     app.add_middleware(PermissionCacheMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
 
     app.include_router(auth_router)
     app.include_router(team_router)

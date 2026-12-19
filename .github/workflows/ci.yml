@@ -104,6 +104,8 @@ jobs:
       DB_PASSWORD: postgres
       JWT_SECRET: ci-only-test-secret-not-for-deployment
       DEMO_PASSWORD: browser-e2e-only-password
+      # The browser suite shares one loopback IP and exercises many accounts.
+      LOGIN_RATE_LIMIT_PER_MINUTE: '300'
       E2E_DB_NAME: esports_tournament_w44_08_e2e_test
       E2E_DEMO_PASSWORD: browser-e2e-only-password
       E2E_BASE_URL: http://127.0.0.1:5173

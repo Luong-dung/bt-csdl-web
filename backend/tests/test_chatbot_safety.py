@@ -27,7 +27,7 @@ from main import app, create_app
 from modules.catalog.models import Game
 from modules.chatbot.client import OpenAICompatibleClient
 from modules.chatbot.models import ChatMessage
-from modules.chatbot.rate_limit import RateLimiter
+from core.rate_limit import RateLimiter
 from modules.chatbot.service import FALLBACK_ANSWER, SYSTEM_PROMPT, TOO_MANY_ROUNDS, clean_answer
 from modules.chatbot.tools import TOO_LONG, TOOLS, run_tool, tool_schemas
 from modules.identity.models import AuditLog, Role, RoleAssignment, User
