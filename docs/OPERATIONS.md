@@ -103,6 +103,13 @@ npm run preview -- --host 127.0.0.1 --port 4173 --strictPort
 
 `JWT_SECRET` mặc định trong code là `change-me-in-env`: **staging/demo bắt buộc đặt lại**, nếu không ai cũng tự ký được token hợp lệ.
 
+### 3.1. Kiểm tra bảo mật sau khi triển khai
+
+- Kiểm tra trên cả tên miền frontend và API. Chứng chỉ TLS phải hợp lệ, URL HTTP chuyển sang HTTPS, và response HTTPS có HSTS nếu hạ tầng đã bật. Cấu hình và kiểm tra các mục này tại proxy hoặc dịch vụ hosting.
+- Kiểm tra response HTML của frontend có CSP `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` và `Referrer-Policy: strict-origin-when-cross-origin`. API và Vite dev/preview đặt các header này. Khi host thư mục `dist` bằng dịch vụ khác, đặt header tại dịch vụ đó.
+- Kiểm tra CORS bằng domain frontend thật, gồm origin được phép và origin ngoài danh sách. Xác nhận cấu hình secret và quyền truy cập backup ngay trên môi trường sẽ bàn giao.
+- `LOGIN_RATE_LIMIT_PER_MINUTE` mặc định là 10 lượt mỗi IP, tính riêng theo tiến trình backend và trả `429` kèm `Retry-After`. Sau reverse proxy, xác minh backend nhận IP đúng qua các proxy được tin cậy. Với nhiều worker/replica, cấu hình giới hạn chung ở proxy hoặc gateway để quota có hiệu lực trên toàn cụm.
+
 ## 4. Release checklist
 
 Chạy trên **đúng commit sẽ demo/nộp** (ghi hash):

@@ -12,7 +12,7 @@ from config.settings import get_settings
 from modules.chatbot.client import ChatClient, ChatUnavailable
 from modules.chatbot.models import ChatMessage
 from modules.chatbot.providers import build_client
-from modules.chatbot.rate_limit import RateLimiter
+from core.rate_limit import RateLimiter
 from modules.chatbot.service import run_chat
 
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])

@@ -2,6 +2,7 @@ from urllib.parse import quote
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -12,6 +13,7 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     JWT_SECRET: str = "change-me-in-env"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24
+    LOGIN_RATE_LIMIT_PER_MINUTE: int = Field(default=10, ge=1)
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     DB_HOST: str = "127.0.0.1"
     DB_PORT: int = 5432

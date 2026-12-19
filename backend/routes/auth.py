@@ -1,14 +1,16 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from config.database import get_db
+from config.settings import get_settings
 from core.security import create_access_token, hash_password, verify_password
 from middleware.auth import get_current_user
 from modules.identity.models import Role, User
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Identity"])
+NO_STORE = {"Cache-Control": "no-store"}
 
 
 class RegisterRequest(BaseModel):
@@ -46,10 +48,16 @@ def register(data: RegisterRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/login")
-def login(data: LoginRequest, db: Session = Depends(get_db)):
+def login(data: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    client_ip = request.client.host if request.client else "unknown"
+    wait = request.app.state.login_limiter.check(client_ip, get_settings().LOGIN_RATE_LIMIT_PER_MINUTE)
+    if wait is not None:
+        raise HTTPException(status_code=429, detail="Bạn đăng nhập quá nhanh, vui lòng thử lại sau",
+                            headers={**NO_STORE, "Retry-After": str(wait)})
     user = db.scalar(select(User).where(User.username == data.username))
     if user is None or not verify_password(data.password, user.password_hash):
-        raise HTTPException(status_code=401, detail="Sai tài khoản hoặc mật khẩu")
+        raise HTTPException(status_code=401, detail="Sai tài khoản hoặc mật khẩu", headers=NO_STORE)
+    response.headers.update(NO_STORE)
     return {
         "access_token": create_access_token({"sub": str(user.user_id)}),
         "token_type": "bearer",

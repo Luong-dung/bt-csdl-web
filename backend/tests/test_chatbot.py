@@ -10,7 +10,7 @@ from config.database import get_db
 from main import create_app
 from modules.chatbot.client import ChatUnavailable
 from modules.chatbot.models import ChatMessage
-from modules.chatbot.rate_limit import RateLimiter
+from core.rate_limit import RateLimiter
 from modules.chatbot.service import FALLBACK_ANSWER, TOO_MANY_ROUNDS, run_chat
 from modules.chatbot.tools import TOO_LONG, TOOLS, run_tool, tool_schemas
 from modules.tournaments.models import Tournament
