@@ -91,7 +91,11 @@ def test_referee_game_scores_and_public_results_at_390px(
     else:
         # Same series score, different game scores: the saved result must win the race.
         scores = [(11, 5), (3, 11), (11, 7)]
-        _api_request(page, "PUT", result_url, token=token, data={
+        organizer_session = _api_request(
+            page, "POST", f"{api_base_url}/auth/login",
+            data={"username": "demo_organizer", "password": demo_password},
+        )["access_token"]
+        _api_request(page, "PUT", result_url, token=organizer_session, data={
             "score_team1": 2, "score_team2": 1, "games": [
                 {"score_team1": a, "score_team2": b} for a, b in scores
             ],

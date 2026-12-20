@@ -461,11 +461,15 @@ def test_bracket_in_flight_switch_anti_stale_and_cancelled_standings(
         held_session.clear()
 
     # --- Part 3: CANCELLED tournament with historical eliminated rank ---
+    organizer_session = _api_request(
+        page, "POST", f"{api_base_url}/auth/login",
+        data={"username": "demo_organizer", "password": demo_password},
+    )["access_token"]
     _api_request(
         page,
         "POST",
         f"{api_base_url}/tournaments/{tid_a}/status",
-        token=token,
+        token=organizer_session,
         data={"status": "CANCELLED"},
     )
     # Reload/reopen Tournament A as public viewer

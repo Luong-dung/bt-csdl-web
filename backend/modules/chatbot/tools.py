@@ -8,6 +8,7 @@ Times are given in Vietnam time (UTC+7), the zone the demo audience reads.
 """
 import json
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Literal
@@ -59,10 +60,17 @@ def search_tournaments(db: Session, args: SearchTournamentsArgs) -> list[dict[st
     query = (select(Tournament.tournament_id, Tournament.name, Tournament.status, Tournament.format,
                     Tournament.start_date, Tournament.end_date, Game.name)
              .join(Game, Game.game_id == Tournament.game_id)
-             .order_by(Tournament.start_date.desc(), Tournament.tournament_id.desc())
+             .order_by(Tournament.data_source, Tournament.start_date.desc(), Tournament.tournament_id.desc())
              .limit(args.limit))
     if args.name and args.name.strip():
-        query = query.where(func.lower(Tournament.name).contains(args.name.strip().lower(), autoescape=True))
+        name = args.name.strip()
+        literal = contains(Tournament.name, name)
+        words = re.findall(r"[^\W_]+", name)
+        if len(words) > 1:
+            # Wiki titles often contain separators that users and models omit.
+            query = query.where(or_(literal, Tournament.name.ilike("%" + "%".join(words) + "%")))
+        else:
+            query = query.where(literal)
     if args.status:
         query = query.where(Tournament.status == args.status)
     return [{"tournament_id": tid, "name": name, "status": status, "format": fmt, "game": game,
@@ -257,7 +265,7 @@ def search_teams(db: Session, args: TeamsArgs) -> list[dict[str, Any]]:
     rows = db.execute(select(Team.team_id, Team.name, Team.tag, Game.name)
                       .join(Game, Game.game_id == Team.game_id)
                       .where(or_(contains(Team.name, args.name), contains(Team.tag, args.name)))
-                      .order_by(Team.name, Team.team_id).limit(args.limit)).all()
+                      .order_by(Team.data_source, Team.name, Team.team_id).limit(args.limit)).all()
     entered: dict[int, list[dict[str, Any]]] = {row[0]: [] for row in rows}
     if entered:
         # Only APPROVED registrations are public (same as GET /tournaments/{id}/teams).

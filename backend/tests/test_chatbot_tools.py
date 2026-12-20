@@ -384,3 +384,11 @@ def test_many_long_stages_keep_tournament_detail(access, big_bracket, session_fa
     with session_factory() as db:
         stages, pages = follow(db, 'get_tournament', 'stages', budget, tournament_id=tid, part='stages')
     assert stages[-50:] == names and pages > 1
+
+
+def test_tournament_search_accepts_missing_punctuation(access, session_factory):
+    with session_factory.begin() as db:
+        db.add(Tournament(name="PNGA: Holi Edition", game_id=1, start_date=date(2025, 3, 22)))
+    with session_factory() as db:
+        rows = json.loads(run_tool(db, "search_tournaments", '{"name":"PNGA Holi Edition"}'))
+    assert [row["name"] for row in rows] == ["PNGA: Holi Edition"]
