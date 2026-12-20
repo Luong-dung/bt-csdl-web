@@ -8,7 +8,6 @@ Times are given in Vietnam time (UTC+7), the zone the demo audience reads.
 """
 import json
 import logging
-import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Literal
@@ -65,8 +64,8 @@ def search_tournaments(db: Session, args: SearchTournamentsArgs) -> list[dict[st
     if args.name and args.name.strip():
         name = args.name.strip()
         literal = contains(Tournament.name, name)
-        words = re.findall(r"[^\W_]+", name)
-        if len(words) > 1:
+        words = name.split()
+        if len(words) > 1 and all(word.isalnum() for word in words):
             # Wiki titles often contain separators that users and models omit.
             query = query.where(or_(literal, Tournament.name.ilike("%" + "%".join(words) + "%")))
         else:

@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 from playwright.sync_api import Page, expect
 
-from helpers import create_team, login, register_user, unique_username, wait_for_held_request
+from helpers import create_team, find_team_card, login, register_user, unique_username, wait_for_held_request
 from test_matches_ui import _api_request, _register_and_login_api
 from test_tournaments import open_tournament
 
@@ -404,7 +404,7 @@ def test_team_org_edit_capabilities_409_preserve_input_and_tournament_delete(
     # 2b) ADMIN locked organization_id 409: reverts organization_id to saved value while preserving editable name
     page.reload()
     expect(page.locator(".profile")).to_contain_text("demo_admin")
-    t2_card = page.locator(".team-list article").filter(has_text=t2_name)
+    t2_card = find_team_card(page, t2_name)
     t2_card.get_by_role("button", name="Xem đội").click()
     admin_team_detail = page.locator(".team-detail")
     admin_team_detail.locator('[data-testid="team-edit-open-btn"]').click()
@@ -615,10 +615,7 @@ def test_audit_and_team_edit_anti_stale_guards_double_submit_and_401(
     page.reload()
     expect(page.locator(".profile")).to_contain_text(stale_mgr)
 
-    card_x = page.locator(".team-list article").filter(has_text=team_x_name)
-    card_y = page.locator(".team-list article").filter(has_text=team_y_name)
-    expect(card_x).to_be_visible()
-    expect(card_y).to_be_visible()
+    card_x = find_team_card(page, team_x_name)
     team_x_id = card_x.get_attribute("data-team-id")
     assert team_x_id is not None
 
@@ -652,6 +649,7 @@ def test_audit_and_team_edit_anti_stale_guards_double_submit_and_401(
         assert len(held_patch_routes) == 1, f"Expected 1 PATCH request, got {len(held_patch_routes)}"
 
         # Switch to Team Y while Team X's PATCH is still in-flight
+        card_y = find_team_card(page, team_y_name)
         card_y.get_by_role("button", name="Xem đội").click()
         expect(detail.get_by_role("heading", name=team_y_name)).to_be_visible()
 
