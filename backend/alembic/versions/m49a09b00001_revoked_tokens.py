@@ -13,7 +13,9 @@ def upgrade():
     if op.get_bind().dialect.name == "postgresql":
         op.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public")
         for column in ("username", "real_name"):
-            op.execute(f"CREATE INDEX ix_users_{column}_trgm ON users USING gin ({column} public.gin_trgm_ops)")
+            op.execute(
+                f"CREATE INDEX IF NOT EXISTS ix_users_{column}_trgm ON users USING gin ({column} public.gin_trgm_ops)"
+            )
     if not sa.inspect(op.get_bind()).has_table("revoked_access_tokens"):
         op.create_table(
             "revoked_access_tokens",
