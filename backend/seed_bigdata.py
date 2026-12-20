@@ -37,7 +37,7 @@ def run_sql(connection, filename, params):
 
 def measure(connection):
     tables = connection.execute(text("""
-        SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> 'alembic_version'
+        SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('alembic_version', 'revoked_access_tokens')
         ORDER BY tablename
     """)).scalars().all()
     return {name: dict(connection.execute(text(f'''

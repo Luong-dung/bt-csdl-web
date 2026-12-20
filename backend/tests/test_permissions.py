@@ -299,3 +299,15 @@ def test_manager_can_change_role_and_end_membership(access, session_factory, kin
     assert client.patch(member, json={"role_in_team": "COACH"}, headers=headers("manager")).status_code == 200
     assert client.post(f"{member}/end", headers=headers("referee")).status_code == 403
     assert client.post(f"{member}/end", headers=headers("manager")).status_code == 200
+
+
+def test_logout_revokes_only_the_current_session(access):
+    client, headers, *_ = access
+    current, other = headers("viewer"), headers("viewer")
+    assert client.get("/api/v1/auth/me", headers=current).status_code == 200
+    response = client.post("/api/v1/auth/logout", headers=current)
+    assert response.status_code == 204
+    assert response.headers["cache-control"] == "no-store"
+    assert client.get("/api/v1/auth/me", headers=current).status_code == 401
+    assert client.get("/api/v1/auth/me", headers=other).status_code == 200
+    assert client.post("/api/v1/auth/logout", headers=current).status_code == 204

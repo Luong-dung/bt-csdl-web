@@ -57,19 +57,31 @@ export const AREA_METAS: Record<string, { country: string; flag: string; gameSlu
   "FFWS IN": { country: "Ấn Độ", flag: "🇮🇳", gameSlug: "free-fire", name: "FFWS India" },
   "FFWS BD": { country: "Bangladesh", flag: "🇧🇩", gameSlug: "free-fire", name: "FFWS Bangladesh" },
 };
-type Team = { team_id: number; name: string; tag: string; game_id: number };
+type CatalogSource = { data_source?: "local" | "synthetic" | "liquipedia"; source_url?: string | null };
+type Team = CatalogSource & { team_id: number; name: string; tag: string; game_id: number };
 type TeamProfile = Team & { organization_id: number | null; logo_url: string | null };
 type TeamMember = { membership_id: number; user_id: number; username: string; role: string; status: string; joined_date: string; left_date: string | null };
-type TeamDetail = TeamProfile & { members: TeamMember[] };
+type TeamDetail = TeamProfile & { members: TeamMember[]; organization_name?: string | null };
 type Organization = { organization_id: number; name: string };
 type OrganizationDetail = Organization & { teams: Team[] };
 type OrganizationCapabilities = { organization_id: number; can_update: boolean };
-type Tournament = {
+type Tournament = CatalogSource & {
   tournament_id: number; name: string; game_id: number; area_id: number | null;
   format: "SINGLE_ELIM" | "DOUBLE_ELIM" | "ROUND_ROBIN"; start_date: string;
   end_date: string | null; status: "UPCOMING" | "ONGOING" | "COMPLETED" | "CANCELLED";
   description: string | null; created_by: number | null; created_at: string;
 };
+function LiquipediaSource({ item }: { item: CatalogSource }) {
+  if (item.data_source !== "liquipedia" || !item.source_url?.startsWith("https://liquipedia.net/")) return null;
+  return (
+    <small className="catalog-source">
+      <a href={item.source_url} target="_blank" rel="noreferrer">Liquipedia</a>
+      {" / "}
+      <a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noreferrer">CC BY-SA 3.0</a>
+    </small>
+  );
+}
+
 type TournamentCapabilities = {
   tournament_id: number; can_manage: boolean; can_update: boolean;
   can_change_status: boolean; can_review_registrations: boolean;
@@ -187,6 +199,7 @@ type RosterDraftItem = {
 type RegistrationStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
 type TournamentRegistrationItem = {
   registration_id: number; tournament_id: number; team_id: number;
+  team_name?: string | null; team_tag?: string | null;
   status: RegistrationStatus; submitted_by: number | null; submitted_at: string;
   reviewed_by: number | null; reviewed_at: string | null; rejection_reason: string | null;
   cancelled_by: number | null; cancelled_at: string | null;
@@ -349,6 +362,76 @@ async function request<T>(path: string, options: RequestInit = {}, token?: strin
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
+}
+
+const DIRECTORY_PAGE_SIZE = 20;
+
+function useDirectory<T>(path: string, enabled: boolean) {
+  const [rows, setRows] = useState<T[]>([]);
+  const [page, setPage] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [query, setQuery] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    setLoading(true);
+    setError("");
+    const timer = window.setTimeout(async () => {
+      const params = new URLSearchParams({
+        offset: String(page * DIRECTORY_PAGE_SIZE),
+        limit: String(DIRECTORY_PAGE_SIZE),
+        q: query.trim(),
+      });
+      try {
+        const response = await fetch(`${API}${path}?${params}`, { signal: controller.signal });
+        if (!response.ok) throw new Error("Không thể tải danh sách.");
+        const list = await response.json() as T[];
+        if (controller.signal.aborted) return;
+        const count = Number(response.headers.get("X-Total-Count") ?? list.length);
+        const lastPage = Math.max(0, Math.ceil(count / DIRECTORY_PAGE_SIZE) - 1);
+        setTotal(count);
+        if (page > lastPage) setPage(lastPage);
+        else setRows(list);
+      } catch (reason) {
+        if (!controller.signal.aborted) setError((reason as Error).message);
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }, query.trim() ? 200 : 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [enabled, path, page, query, revision]);
+
+  return {
+    rows, page, total, query, loading, error, setPage,
+    search: (value: string) => {
+      setPage(0);
+      setQuery(value);
+    },
+    reload: () => setRevision((value) => value + 1),
+  };
+}
+
+function DirectoryPagination({ page, total, loading, onPageChange }: {
+  page: number; total: number; loading: boolean; onPageChange: (page: number) => void;
+}) {
+  const pages = Math.ceil(total / DIRECTORY_PAGE_SIZE);
+  if (pages <= 1) return null;
+  return (
+    <div className="pagination-controls">
+      <button type="button" className="button secondary small" disabled={loading || page === 0}
+        onClick={() => onPageChange(page - 1)}>Trang trước</button>
+      <span>Trang {page + 1} / {pages}</span>
+      <button type="button" className="button secondary small" disabled={loading || page >= pages - 1}
+        onClick={() => onPageChange(page + 1)}>Trang sau</button>
+    </div>
+  );
 }
 
 function getGameBadge(name: string): string {
@@ -673,7 +756,10 @@ export default function App() {
     setLangDropdownOpen(false);
   };
 
-  const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) ?? "");
+  const [token, setToken] = useState(() => {
+    localStorage.removeItem(TOKEN_KEY);
+    return sessionStorage.getItem(TOKEN_KEY) ?? "";
+  });
   const [user, setUser] = useState<User | null>(null);
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -693,7 +779,12 @@ export default function App() {
   const [publishers, setPublishers] = useState<Publisher[]>([]);
   const [areas, setAreas] = useState<Area[]>([]);
 
-  const [teams, setTeams] = useState<Team[]>([]);
+  const teamsSection = useRef<HTMLElement>(null);
+  const organizationsSection = useRef<HTMLDivElement>(null);
+  const [teamsVisible, setTeamsVisible] = useState(false);
+  const [organizationsVisible, setOrganizationsVisible] = useState(false);
+  const teamDirectory = useDirectory<Team>("/teams", teamsVisible);
+  const teams = teamDirectory.rows;
   const [selectedTeam, setSelectedTeam] = useState<TeamDetail | null>(null);
   const [teamCapabilities, setTeamCapabilities] = useState<TeamCapabilities | null>(null);
   const [teamCapabilityError, setTeamCapabilityError] = useState("");
@@ -702,14 +793,16 @@ export default function App() {
   const [editTeamTag, setEditTeamTag] = useState("");
   const [editTeamGameId, setEditTeamGameId] = useState("");
   const [editTeamOrgId, setEditTeamOrgId] = useState("");
+  const [editTeamOrgChoice, setEditTeamOrgChoice] = useState<Organization | null>(null);
+  const organizationPicker = useDirectory<Organization>("/organizations", isEditingTeam &&
+    (teamCapabilities?.editable_fields ?? []).includes("organization_id"));
   const [editTeamLogoUrl, setEditTeamLogoUrl] = useState("");
   const [teamEditLoading, setTeamEditLoading] = useState(false);
   const [teamEditError, setTeamEditError] = useState("");
   const [teamEditNotice, setTeamEditNotice] = useState("");
 
-  const [organizations, setOrganizations] = useState<Organization[]>([]);
-  const [organizationsLoading, setOrganizationsLoading] = useState(false);
-  const [organizationsError, setOrganizationsError] = useState("");
+  const organizationDirectory = useDirectory<Organization>("/organizations", organizationsVisible);
+  const { rows: organizations, loading: organizationsLoading, error: organizationsError } = organizationDirectory;
   const [selectedOrg, setSelectedOrg] = useState<OrganizationDetail | null>(null);
   const [orgCapabilities, setOrgCapabilities] = useState<OrganizationCapabilities | null>(null);
   const [orgDetailLoading, setOrgDetailLoading] = useState(false);
@@ -739,6 +832,7 @@ export default function App() {
   const tournamentListVersion = useRef(0);
   const [capabilityError, setCapabilityError] = useState("");
   const [approvedTeams, setApprovedTeams] = useState<ApprovedTeam[]>([]);
+  const [managedTeamSearch, setManagedTeamSearch] = useState("");
   const [managedTeamsForTournament, setManagedTeamsForTournament] = useState<Team[]>([]);
   const [registrations, setRegistrations] = useState<TournamentRegistrationItem[]>([]);
   const [allTournamentRegistrations, setAllTournamentRegistrations] = useState<TournamentRegistrationItem[]>([]);
@@ -854,6 +948,7 @@ export default function App() {
 
   const [approvedTeamsTotal, setApprovedTeamsTotal] = useState(0);
   const [approvedTeamsPage, setApprovedTeamsPage] = useState(0);
+  const fullApprovedTeamsRequested = useRef(false);
   const [allApprovedTeams, setAllApprovedTeams] = useState<ApprovedTeam[]>([]);
   const [allApprovedTeamsLoading, setAllApprovedTeamsLoading] = useState(false);
   const [allApprovedTeamsError, setAllApprovedTeamsError] = useState("");
@@ -965,7 +1060,6 @@ export default function App() {
   const teamViewVersion = useRef(0);
   const teamUpdateVersion = useRef(0);
   const teamUpdateInFlightRef = useRef(false);
-  const organizationsVersion = useRef(0);
   const orgViewVersion = useRef(0);
   const orgCreateVersion = useRef(0);
   const orgUpdateVersion = useRef(0);
@@ -1134,7 +1228,7 @@ export default function App() {
 
   const handleAuthExpired = (customMessage?: string) => {
     sessionVersion.current += 1;
-    localStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
     setToken("");
     setUser(null);
     setTeamCapabilities(null);
@@ -1201,19 +1295,6 @@ export default function App() {
         publisherName: "ESPORTS",
       };
 
-  const loadTeams = async () => {
-    try {
-      const [loadedGames, loadedTeams] = await Promise.all([
-        request<Game[]>("/catalog/games"),
-        request<Team[]>("/teams"),
-      ]);
-      setGames(loadedGames || []);
-      setTeams(loadedTeams || []);
-    } catch (reason) {
-      setError((reason as Error).message);
-    }
-  };
-
   const loadCatalog = async () => {
     setCatalogLoading(true);
     setCatalogReloadError("");
@@ -1275,27 +1356,27 @@ export default function App() {
     }
   };
 
-  const loadOrganizations = async () => {
-    const reqV = ++organizationsVersion.current;
-    setOrganizationsLoading(true);
-    setOrganizationsError("");
-    try {
-      const list = await request<Organization[]>("/organizations");
-      if (organizationsVersion.current !== reqV) return;
-      setOrganizations(list || []);
-    } catch (reason) {
-      if (organizationsVersion.current !== reqV) return;
-      setOrganizationsError((reason as Error).message || "Không thể tải danh sách tổ chức.");
-    } finally {
-      if (organizationsVersion.current === reqV) {
-        setOrganizationsLoading(false);
+  useEffect(() => {
+    const teamSection = teamsSection.current;
+    const organizationSection = organizationsSection.current;
+    const observer = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        if (target === teamSection) setTeamsVisible(true);
+        if (target === organizationSection) setOrganizationsVisible(true);
+        observer.unobserve(target);
       }
-    }
-  };
+    });
+    if (teamSection) observer.observe(teamSection);
+    if (organizationSection) observer.observe(organizationSection);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
-    loadTeams();
-    void loadOrganizations();
+    if (activeNav === "team") setTeamsVisible(true);
+  }, [activeNav]);
+
+  useEffect(() => {
     loadCatalog().catch((reason) => {
       setError(`Không thể tải catalog: ${(reason as Error).message}`);
     });
@@ -1448,7 +1529,7 @@ export default function App() {
           body: JSON.stringify({ username: form.get("username"), password: form.get("password") }),
         });
         sessionVersion.current += 1;
-        localStorage.setItem(TOKEN_KEY, result.access_token);
+        sessionStorage.setItem(TOKEN_KEY, result.access_token);
         setToken(result.access_token);
         setUser(result.user);
         setNotice("Đăng nhập thành công.");
@@ -1463,7 +1544,15 @@ export default function App() {
 
   const logout = () => {
     sessionVersion.current += 1;
-    localStorage.removeItem(TOKEN_KEY);
+    const logoutVersion = sessionVersion.current;
+    if (token) {
+      void request<void>("/auth/logout", { method: "POST", keepalive: true }, token).catch((error) => {
+        if (sessionVersion.current === logoutVersion && !(error instanceof RequestError && error.status === 401)) {
+          setError("Đã đăng xuất khỏi trình duyệt. Không xác nhận được việc thu hồi phiên trên máy chủ.");
+        }
+      });
+    }
+    sessionStorage.removeItem(TOKEN_KEY);
     setToken("");
     setUser(null);
     setAuthMode("login");
@@ -1518,7 +1607,7 @@ export default function App() {
         }),
       }, token);
       formElement.reset();
-      await loadTeams();
+      teamDirectory.reload();
       setNotice("Tạo đội thành công. Bạn đã trở thành MANAGER của đội.");
     } catch (reason) {
       setError((reason as Error).message);
@@ -1602,6 +1691,11 @@ export default function App() {
     setEditTeamTag(selectedTeam.tag);
     setEditTeamGameId(String(selectedTeam.game_id));
     setEditTeamOrgId(selectedTeam.organization_id !== null ? String(selectedTeam.organization_id) : "");
+    setEditTeamOrgChoice(selectedTeam.organization_id === null ? null : {
+      organization_id: selectedTeam.organization_id,
+      name: selectedTeam.organization_name ?? `Tổ chức #${selectedTeam.organization_id}`,
+    });
+    organizationPicker.search("");
     setEditTeamLogoUrl(selectedTeam.logo_url ?? "");
     setTeamEditError("");
     setTeamEditNotice("");
@@ -1690,14 +1784,16 @@ export default function App() {
       ) {
         return;
       }
-      setSelectedTeam((prev) => (prev && prev.team_id === tid ? { ...prev, ...updated } : prev));
+      setSelectedTeam((prev) => (prev && prev.team_id === tid ? {
+        ...prev, ...updated,
+        organization_name: editTeamOrgChoice?.organization_id === updated.organization_id
+          ? editTeamOrgChoice?.name : null,
+      } : prev));
       setIsEditingTeam(false);
       setTeamEditError("");
       setTeamEditNotice("Đã cập nhật thông tin đội tuyển thành công.");
-      await Promise.all([
-        loadTeams(),
-        loadTeamCapabilities(tid, startingToken, teamV, sessionV),
-      ]);
+      teamDirectory.reload();
+      await loadTeamCapabilities(tid, startingToken, teamV, sessionV);
       if (selectedOrg && (selectedOrg.organization_id === updated.organization_id || selectedOrg.organization_id === selectedTeam.organization_id)) {
         void viewOrganization(selectedOrg.organization_id);
       }
@@ -1834,7 +1930,7 @@ export default function App() {
       if (sessionVersion.current !== sessionV || orgCreateVersion.current !== reqV) return;
       setNewOrgName("");
       setOrgNotice(`Đã tạo tổ chức "${created.name}" thành công.`);
-      await loadOrganizations();
+      organizationDirectory.reload();
     } catch (reason) {
       if (sessionVersion.current !== sessionV || orgCreateVersion.current !== reqV) return;
       if (reason instanceof RequestError && reason.status === 401) {
@@ -1886,9 +1982,11 @@ export default function App() {
         return;
       }
       setSelectedOrg((prev) => (prev && prev.organization_id === oid ? { ...prev, name: updated.name } : prev));
+      setSelectedTeam((prev) => (prev?.organization_id === oid
+        ? { ...prev, organization_name: updated.name } : prev));
       setIsEditingOrg(false);
       setOrgNotice(`Đã đổi tên tổ chức thành "${updated.name}".`);
-      await loadOrganizations();
+      organizationDirectory.reload();
     } catch (reason) {
       if (
         orgViewVersion.current !== orgV ||
@@ -2195,7 +2293,8 @@ export default function App() {
     refreshAll = true
   ): Promise<{ list: ApprovedTeam[]; total: number }> => {
     const sessionV = sessionVersion.current;
-    if (refreshAll) {
+    const loadFull = refreshAll && fullApprovedTeamsRequested.current;
+    if (loadFull) {
       setAllApprovedTeamsLoading(true);
       setAllApprovedTeamsError("");
     }
@@ -2213,7 +2312,7 @@ export default function App() {
           setAllApprovedTeams(list);
           setAllApprovedTeamsLoading(false);
           setAllApprovedTeamsError("");
-        } else {
+        } else if (loadFull) {
           setAllApprovedTeamsLoading(true);
           setAllApprovedTeamsError("");
           void (async () => {
@@ -2237,7 +2336,7 @@ export default function App() {
       if (expectedVersion !== undefined && tournamentViewVersion.current !== expectedVersion) return { list: [], total: 0 };
       setApprovedTeams([]);
       setApprovedTeamsTotal(0);
-      if (refreshAll && sessionVersion.current === sessionV) {
+      if (loadFull && sessionVersion.current === sessionV) {
         setAllApprovedTeams([]);
         setAllApprovedTeamsLoading(false);
         setAllApprovedTeamsError((reason as Error).message || "Không thể tải đầy đủ danh sách đội đã duyệt.");
@@ -2248,7 +2347,8 @@ export default function App() {
   };
 
   const retryLoadAllApprovedTeams = async () => {
-    if (!selectedTournament) return;
+    if (!selectedTournament || allApprovedTeamsLoading) return;
+    fullApprovedTeamsRequested.current = true;
     const tid = selectedTournament.tournament_id;
     const version = tournamentViewVersion.current;
     const sessionV = sessionVersion.current;
@@ -2272,6 +2372,17 @@ export default function App() {
       }
     }
   };
+
+  useEffect(() => {
+    if (
+      selectedTournament && (tournamentCapabilities?.can_create_bracket || tournamentCapabilities?.can_manage_matches)
+      && approvedTeamsTotal > 0 && allApprovedTeams.length < approvedTeamsTotal
+      && !fullApprovedTeamsRequested.current
+    ) {
+      void retryLoadAllApprovedTeams();
+    }
+  }, [selectedTournament?.tournament_id, tournamentCapabilities?.can_create_bracket,
+      tournamentCapabilities?.can_manage_matches, approvedTeamsTotal]);
 
   const handleApprovedTeamsPageChange = async (newPage: number) => {
     if (!selectedTournament) return;
@@ -2301,42 +2412,40 @@ export default function App() {
       return;
     }
     try {
-      let hasFetchFailure = false;
-      const results = await Promise.all(
-        teams.map(async (t) => {
-          try {
-            const r = await request<RosterRead>(`/tournaments/${tournamentId}/teams/${t.team_id}/roster`, {}, authToken);
-            const hasPlayer = r.members.some((m) => m.role_in_team === "PLAYER");
-            return { teamId: t.team_id, loaded: true, hasPlayer };
-          } catch {
-            hasFetchFailure = true;
-            return { teamId: t.team_id, loaded: false, hasPlayer: false };
-          }
-        })
+      const params = new URLSearchParams();
+      teams.forEach((team) => params.append("team_ids", String(team.team_id)));
+      const result = await request<Record<number, boolean>>(
+        `/tournaments/${tournamentId}/roster-statuses?${params}`, {}, authToken
       );
       if (expectedVersion !== undefined && tournamentViewVersion.current !== expectedVersion) return;
       if (sessionVersion.current !== sessionV) return;
       const statusMap: Record<number, { loaded: boolean; hasPlayer: boolean }> = {};
-      for (const res of results) {
-        statusMap[res.teamId] = { loaded: res.loaded, hasPlayer: res.hasPlayer };
+      for (const team of teams) {
+        const value = result[team.team_id];
+        statusMap[team.team_id] = { loaded: value !== undefined, hasPlayer: value === true };
       }
       setApprovedRosterStatuses(statusMap);
+      const hasFetchFailure = teams.some((team) => result[team.team_id] === undefined);
       if (hasFetchFailure) {
         setRosterStatusWarning("Không thể tải trạng thái đội hình của một số đội đã duyệt.");
       } else {
         setRosterStatusWarning("");
       }
-    } catch {
-      // ignore status check error
+    } catch (reason) {
+      if (expectedVersion !== undefined && tournamentViewVersion.current !== expectedVersion) return;
+      if (sessionVersion.current !== sessionV) return;
+      if (reason instanceof RequestError && reason.status === 401) handleAuthExpired();
+      setApprovedRosterStatuses({});
+      setRosterStatusWarning((reason as Error).message);
     }
   };
 
-  // Lưu ý: Endpoint /teams/managed mặc định limit 50; trong phạm vi demo W44 danh sách hiển thị tối đa 50 đội.
   const loadManagedTeamsForTournament = async (
     gameId: number,
     authToken = token,
     expectedVersion?: number,
-    expectedSessionVersion?: number
+    expectedSessionVersion?: number,
+    term = ""
   ): Promise<Team[]> => {
     const sessionV = expectedSessionVersion ?? sessionVersion.current;
     if (!authToken) {
@@ -2346,7 +2455,8 @@ export default function App() {
       return [];
     }
     try {
-      const list = await request<Team[]>(`/teams/managed?game_id=${gameId}`, {}, authToken);
+      const params = new URLSearchParams({ game_id: String(gameId), q: term.trim() });
+      const list = await request<Team[]>(`/teams/managed?${params}`, {}, authToken);
       if (expectedVersion !== undefined && tournamentViewVersion.current !== expectedVersion) return [];
       if (sessionVersion.current !== sessionV) return [];
       setManagedTeamsForTournament(list);
@@ -2396,26 +2506,16 @@ export default function App() {
       });
 
       const teamsToCheck = managedTeams ?? managedTeamsForTournament;
+      const managedParams = new URLSearchParams({ limit: "50" });
+      teamsToCheck.forEach((team) => managedParams.append("team_ids", String(team.team_id)));
       const managedRegistrationsPromise = teamsToCheck.length > 0
-        ? Promise.all(
-            teamsToCheck.map(async (t) => {
-              try {
-                const res = await request<TournamentRegistrationItem[]>(
-                  `/tournaments/${tournamentId}/registrations?team_id=${t.team_id}`,
-                  {},
-                  authToken
-                );
-                return res;
-              } catch {
-                return [];
-              }
-            })
+        ? request<TournamentRegistrationItem[]>(
+            `/tournaments/${tournamentId}/registrations?${managedParams}`, {}, authToken
           )
         : Promise.resolve([]);
 
-      const [paginatedRes, managedRegArrays] = await Promise.all([
-        paginatedResPromise,
-        managedRegistrationsPromise,
+      const [paginatedRes, managedRegistrations] = await Promise.all([
+        paginatedResPromise, managedRegistrationsPromise,
       ]);
 
       if (!paginatedRes.ok) {
@@ -2436,7 +2536,7 @@ export default function App() {
 
       const total = Number(paginatedRes.headers.get("X-Total-Count") ?? 0);
       const paginatedList = (await paginatedRes.json()) as TournamentRegistrationItem[];
-      const allManagedRegs = (managedRegArrays as TournamentRegistrationItem[][]).flat();
+      const allManagedRegs = managedRegistrations;
 
       if (expectedVersion !== undefined && tournamentViewVersion.current !== expectedVersion) return;
       if (sessionVersion.current !== sessionV) return;
@@ -2823,31 +2923,18 @@ export default function App() {
     }
     if (matchList.length === 0) return;
     try {
-      let unauthorized = false;
-      const results = await Promise.all(
-        matchList.map(async (m) => {
-          try {
-            return await request<MatchCapabilities>(
-              `/tournaments/${tournamentId}/matches/${m.match_id}/capabilities`,
-              {},
-              authToken
-            );
-          } catch (err) {
-            if (err instanceof RequestError && err.status === 401) {
-              unauthorized = true;
-            }
-            return null;
-          }
-        })
-      );
+      const matchIds = [...new Set(matchList.map((match) => match.match_id))];
+      const batches: Promise<MatchCapabilities[]>[] = [];
+      for (let start = 0; start < matchIds.length; start += 50) {
+        const params = new URLSearchParams();
+        matchIds.slice(start, start + 50).forEach((id) => params.append("match_ids", String(id)));
+        batches.push(request<MatchCapabilities[]>(`/tournaments/${tournamentId}/matches/capabilities?${params}`, {}, authToken));
+      }
+      const results = (await Promise.all(batches)).flat();
       if (expectedVersion !== undefined && tournamentViewVersion.current !== expectedVersion) return;
       if (sessionVersion.current !== sessionV) return;
       if (expectedListVersion !== undefined && matchesListVersion.current !== expectedListVersion) return;
       if (expectedBracketVersion !== undefined && bracketViewVersion.current !== expectedBracketVersion) return;
-      if (unauthorized) {
-        handleAuthExpired();
-        return;
-      }
       const nextMap: Record<number, MatchCapabilities> = {};
       for (const cap of results) {
         if (cap) {
@@ -2855,8 +2942,20 @@ export default function App() {
         }
       }
       setMatchCapabilitiesMap((prev) => ({ ...prev, ...nextMap }));
-    } catch {
-      // ignore individual capability fetch errors
+    } catch (reason) {
+      if (expectedVersion !== undefined && tournamentViewVersion.current !== expectedVersion) return;
+      if (sessionVersion.current !== sessionV) return;
+      if (expectedListVersion !== undefined && matchesListVersion.current !== expectedListVersion) return;
+      if (expectedBracketVersion !== undefined && bracketViewVersion.current !== expectedBracketVersion) return;
+      if (reason instanceof RequestError && reason.status === 401) {
+        handleAuthExpired();
+        return;
+      }
+      setMatchCapabilitiesMap((previous) => {
+        const next = { ...previous };
+        matchList.forEach((match) => delete next[match.match_id]);
+        return next;
+      });
     }
   };
 
@@ -4898,27 +4997,15 @@ export default function App() {
     const sessionV = sessionVersion.current;
     let cancelled = false;
     void (async () => {
-      const counts: Record<number, number> = {};
-      await Promise.all(
-        stages.map(async (st) => {
-          try {
-            const res = await fetch(`${API}/tournaments/${tid}/matches?stage_id=${st.stage_id}&limit=1`);
-            if (res.ok) {
-              const totalHeader = res.headers.get("X-Total-Count");
-              if (totalHeader !== null) {
-                counts[st.stage_id] = Number(totalHeader);
-              } else {
-                const list = (await res.json()) as MatchItem[];
-                counts[st.stage_id] = list.length;
-              }
-            }
-          } catch {
-            // fallback to matches state if fetch fails
-          }
-        })
-      );
-      if (cancelled || tournamentViewVersion.current !== version || sessionVersion.current !== sessionV) return;
-      setStageMatchCounts(counts);
+      try {
+        const counts = await request<Record<number, number>>(`/tournaments/${tid}/stages/match-counts`);
+        if (cancelled || tournamentViewVersion.current !== version || sessionVersion.current !== sessionV) return;
+        setStageMatchCounts(counts);
+      } catch {
+        if (!cancelled && tournamentViewVersion.current === version && sessionVersion.current === sessionV) {
+          setStageMatchCounts({});
+        }
+      }
     })();
     return () => {
       cancelled = true;
@@ -5194,7 +5281,9 @@ export default function App() {
     tournamentDeleteInFlightRef.current = false;
     setTournamentDeleteLoading(false);
     setTournamentDeleteError("");
-    setAllApprovedTeamsLoading(true);
+    fullApprovedTeamsRequested.current = false;
+    setAllApprovedTeamsLoading(false);
+    setAllApprovedTeamsError("");
     setTournamentCapabilities(null);
     setCapabilityError("");
     setRosterLock(null);
@@ -5212,6 +5301,7 @@ export default function App() {
       const tournament = await request<Tournament>(`/tournaments/${tournamentId}`);
       if (tournamentViewVersion.current !== version || sessionVersion.current !== sessionV) return;
       setSelectedTournament(tournament);
+      setManagedTeamSearch("");
 
       const managedTeamsPromise = loadManagedTeamsForTournament(tournament.game_id, token, version, sessionV);
       const capsPromise = loadTournamentCapabilities(tournamentId, token, version, sessionV).then((caps) => {
@@ -6352,6 +6442,7 @@ export default function App() {
           <div className="card-topline"><span className={`status status-${tournament.status.toLowerCase()}`}>{tournament.status === "UPCOMING" ? t.statusCardUpcoming : tournament.status === "ONGOING" ? t.statusCardOngoing : tournament.status === "COMPLETED" ? t.statusCardCompleted : t.statusCardCancelled}</span><span className="tournament-id">#T{String(tournament.tournament_id).padStart(3, "0")}</span></div>
           <h3>{tournament.name}</h3><p className="game-label">{cardGameLogo && <img src={cardGameLogo} alt="" className="card-game-icon" />}{game ? getLocalizedGameName(game.name, lang) : "Esports"} <span>·</span> {tournament.format.replace("_", " ")}</p>
           <div className="card-meta"><span>{t.cardDatePrefix} {new Date(tournament.start_date).toLocaleDateString(t.locale)}</span><span>{tournament.end_date ? `→ ${new Date(tournament.end_date).toLocaleDateString(t.locale)}` : t.cardOpenEnd}</span></div>
+          <LiquipediaSource item={tournament} />
           <button type="button" className="card-link" aria-label={`${t.cardViewDetails}: ${tournament.name}`} onClick={() => void viewTournament(tournament.tournament_id)}>{t.cardViewDetails}<span aria-hidden="true">→</span></button>
         </article>;
       })}</div>
@@ -6362,7 +6453,7 @@ export default function App() {
         <label>{t.tcNameLabel}<input name="name" placeholder={t.tcNamePlaceholder} minLength={3} maxLength={150} required /></label><label>{t.tcGameLabel}<select name="game_id" defaultValue="" required onChange={(e) => setCreateTournamentGameId(e.target.value)}><option value="" disabled>{t.tcGameSelect}</option>{games.filter((game) => game.game_id > 0).map((game) => <option key={game.game_id} value={game.game_id}>{getLocalizedGameName(game.name, lang)}</option>)}</select></label><label>{t.tcFormatLabel}<select name="format" defaultValue="SINGLE_ELIM"><option value="SINGLE_ELIM">Single Elimination</option><option value="DOUBLE_ELIM">Double Elimination</option><option value="ROUND_ROBIN">Round Robin</option></select></label><label>{t.tcStartLabel}<input name="start_date" type="date" required /></label><label>{t.tcEndLabel}<input name="end_date" type="date" /></label><label>{t.tcAreaLabel}<select name="area_id" defaultValue=""><option value="">{t.tcAreaGlobal}</option>{createFormAreas.map((area) => <option key={area.area_id} value={area.area_id}>{area.name}</option>)}</select></label><label className="wide-field">{t.tcDescLabel}<textarea name="description" maxLength={2000} placeholder={t.tcDescPlaceholder} /></label><button className="button" disabled={tournamentLoading}>{t.tcSubmitBtn}</button>
       </form></details>}
       {selectedTournament && <div className="tournament-detail" ref={tournamentDetailRef}>
-        <div className="detail-header"><div><span className="eyebrow">{t.detailTitle}</span><h3>{selectedTournament.name}</h3><p>{games.find((game) => game.game_id === selectedTournament.game_id)?.name ?? "Game"} · {selectedTournament.format.replace("_", " ")}</p></div><button className="link-button" onClick={closeTournamentDetail}>{t.detailClose}</button></div>
+        <div className="detail-header"><div><span className="eyebrow">{t.detailTitle}</span><h3>{selectedTournament.name}</h3><LiquipediaSource item={selectedTournament} /><p>{games.find((game) => game.game_id === selectedTournament.game_id)?.name ?? "Game"} · {selectedTournament.format.replace("_", " ")}</p></div><button className="link-button" onClick={closeTournamentDetail}>{t.detailClose}</button></div>
                 <div className="detail-stats">
           <div><span>{t.detailStatus}</span><strong className={`status status-${selectedTournament.status.toLowerCase()}`}>{selectedTournament.status}</strong></div>
           <div><span>{t.detailRoster}</span><strong className={tournamentCapabilities?.roster_locked || rosterLock?.locked ? "status status-completed" : "status status-upcoming"}>{tournamentCapabilities?.roster_locked || rosterLock?.locked ? t.detailRosterLocked : t.detailRosterUnlocked}</strong></div>
@@ -7866,10 +7957,13 @@ export default function App() {
                 aria-label="Lọc theo đội tuyển"
                 value={matchTeamFilter}
                 disabled={matchesLoading}
+                onFocus={() => {
+                  if (allApprovedTeams.length < approvedTeamsTotal) void retryLoadAllApprovedTeams();
+                }}
                 onChange={(e) => void handleMatchFilterChange(matchStageFilter, e.target.value, matchStatusFilter)}
               >
                 <option value="">Tất cả đội tuyển</option>
-                {allApprovedTeams.map((tm) => (
+                {(allApprovedTeams.length ? allApprovedTeams : approvedTeams).map((tm) => (
                   <option key={tm.team_id} value={String(tm.team_id)}>
                     {tm.name} (#{tm.tag})
                   </option>
@@ -8640,7 +8734,21 @@ export default function App() {
             const availableTeams = managedTeamsForTournament.filter(
               (team) => !allTournamentRegistrations.some((r) => r.team_id === team.team_id)
             );
-            return availableTeams.length > 0 ? (
+            return (managedTeamsForTournament.length > 0 || managedTeamSearch) ? (
+              <>
+                <form className="directory-filter" onSubmit={async (event) => {
+                  event.preventDefault();
+                  const version = tournamentViewVersion.current;
+                  const sessionV = sessionVersion.current;
+                  const teams = await loadManagedTeamsForTournament(selectedTournament.game_id, token, version, sessionV, managedTeamSearch);
+                  if (tournamentViewVersion.current !== version || sessionVersion.current !== sessionV) return;
+                  await loadTournamentRegistrations(selectedTournament.tournament_id, registrationStatusFilter, token, version, teams, registrationPage, sessionV);
+                }}>
+                  <input aria-label={lang === "vi" ? "Tìm đội để đăng ký" : "Find a team to register"} value={managedTeamSearch}
+                    maxLength={100} onChange={(event) => setManagedTeamSearch(event.target.value)} />
+                  <button type="submit" className="button secondary">{lang === "vi" ? "Tìm đội" : "Find team"}</button>
+                </form>
+              {availableTeams.length > 0 && (
               <form className="registration-form" onSubmit={submitRegistration}>
                 <h4>{t.regFormTitle}</h4>
                 <div className="form-row">
@@ -8657,6 +8765,8 @@ export default function App() {
                   <button className="button" disabled={registrationLoading}>{t.regSubmitBtn}</button>
                 </div>
               </form>
+              )}
+              </>
             ) : null;
           })()
         )}
@@ -8705,11 +8815,9 @@ export default function App() {
               <>
                 <div className="registration-list">
                 {registrations.map((reg) => {
-                  const teamName = teams.find((t) => t.team_id === reg.team_id)?.name ??
-                                   managedTeamsForTournament.find((t) => t.team_id === reg.team_id)?.name ??
-                                   `Đội #${reg.team_id}`;
-                  const teamTag = teams.find((t) => t.team_id === reg.team_id)?.tag ??
-                                  managedTeamsForTournament.find((t) => t.team_id === reg.team_id)?.tag;
+                  const managedTeam = managedTeamsForTournament.find((t) => t.team_id === reg.team_id);
+                  const teamName = reg.team_name ?? managedTeam?.name ?? `Đội #${reg.team_id}`;
+                  const teamTag = reg.team_tag ?? managedTeam?.tag;
                   const isMyManagedTeam = managedTeamsForTournament.some((t) => t.team_id === reg.team_id);
                   const canReview = tournamentCapabilities?.can_review_registrations;
 
@@ -8985,15 +9093,26 @@ export default function App() {
         refreshSignal={adminRefreshSignal}
       />
     )}
-    <section className="panel teams-panel" id="teams">
-      <div className="panel-title"><h2>{t.teamsTitle}</h2><span>{teams.length} {t.teamsCount}</span></div>
+    <section className="panel teams-panel" id="teams" ref={teamsSection}>
+      <div className="panel-title"><h2>{t.teamsTitle}</h2>{teamsVisible && <span>{teamDirectory.total} {t.teamsCount}</span>}</div>
       {user ? <form className="team-form" onSubmit={createTeam}>
         <label>{t.teamNameLabel}<input name="name" placeholder="Phoenix Gaming" minLength={2} maxLength={100} required /></label>
         <label>{t.teamTagLabel}<input name="tag" placeholder="PHX" minLength={2} maxLength={10} pattern="[A-Za-z0-9]+" required /></label>
         <label>{t.teamGameLabel}<select name="game_id" defaultValue="" required><option value="" disabled>{t.teamGameSelectPlaceholder}</option>{games.filter((game) => game.game_id > 0).map((game) => <option key={game.game_id} value={game.game_id}>{getLocalizedGameName(game.name, lang)}</option>)}</select></label>
         <button className="button" disabled={loading}>{t.teamCreateBtn}</button>
       </form> : <p className="muted">{t.teamLoginRequired}</p>}
-      {teams.length === 0 ? <p className="muted">{t.teamEmpty}</p> : <div className="team-list">{teams.map((team) => {
+      {teamsVisible && (
+        <label className="directory-filter">Tìm đội
+          <input type="search" value={teamDirectory.query} maxLength={100} placeholder="Tên hoặc tag đội"
+            onChange={(event) => teamDirectory.search(event.target.value)} />
+        </label>
+      )}
+      {teamDirectory.error && <p className="error-banner">{teamDirectory.error}{" "}
+        <button type="button" className="link-button" onClick={teamDirectory.reload}>Thử lại</button>
+      </p>}
+      {teamDirectory.loading && teams.length === 0 && <p className="muted" role="status">Đang tải đội tuyển…</p>}
+      {teamsVisible && !teamDirectory.loading && !teamDirectory.error && teams.length === 0 && <p className="muted">{t.teamEmpty}</p>}
+      {teams.length > 0 && <div className="team-list">{teams.map((team) => {
         const teamGame = games.find((game) => game.game_id === team.game_id);
         const teamGameLogo = getGameLogo(teamGame?.slug || teamGame?.name);
         const teamGameSlug = getGameCanonicalSlug(teamGame ?? null) || "default";
@@ -9004,11 +9123,14 @@ export default function App() {
               {teamGameLogo && <img src={teamGameLogo} alt="" className="team-card-logo" />}
             </div>
             <h3>{team.name}</h3>
+            <LiquipediaSource item={team} />
             <p className="team-card-meta">#{team.tag} · {teamGame?.name ?? "Game"}</p>
           </div>
           <button className="link-button team-card-btn" onClick={() => viewTeam(team.team_id)}>{t.teamViewBtn}</button>
         </article>;
       })}</div>}
+      <DirectoryPagination page={teamDirectory.page} total={teamDirectory.total} loading={teamDirectory.loading}
+        onPageChange={teamDirectory.setPage} />
       {selectedTeam && <div className="team-detail">
       <div className="panel-title">
         <h3>{selectedTeam.name} <span>#{selectedTeam.tag}</span></h3>
@@ -9046,8 +9168,7 @@ export default function App() {
           <span>
             <strong>Tổ chức:</strong>{" "}
             {selectedTeam.organization_id !== null
-              ? organizations.find((org) => org.organization_id === selectedTeam.organization_id)?.name ??
-                `Tổ chức #${selectedTeam.organization_id}`
+              ? selectedTeam.organization_name ?? `Tổ chức #${selectedTeam.organization_id}`
               : "Độc lập (chưa gắn tổ chức)"}
           </span>
           {selectedTeam.logo_url && (
@@ -9154,15 +9275,29 @@ export default function App() {
               </label>
               <label>
                 Tổ chức (Organization)
+                {(teamCapabilities.editable_fields ?? []).includes("organization_id") && (
+                  <input type="search" aria-label="Tìm tổ chức cho đội" placeholder="Tìm theo tên tổ chức"
+                    value={organizationPicker.query} maxLength={150}
+                    onChange={(event) => organizationPicker.search(event.target.value)} />
+                )}
+                {organizationPicker.error && <small role="status">{organizationPicker.error}</small>}
                 <select
                   name="edit_team_organization_id"
                   data-testid="team-edit-org-select"
                   value={editTeamOrgId}
                   disabled={teamEditLoading || !(teamCapabilities.editable_fields ?? []).includes("organization_id")}
-                  onChange={(e) => setEditTeamOrgId(e.target.value)}
+                  onChange={(e) => {
+                    setEditTeamOrgId(e.target.value);
+                    setEditTeamOrgChoice(organizationPicker.rows.find((org) =>
+                      String(org.organization_id) === e.target.value) ?? null);
+                  }}
                 >
                   <option value="">Độc lập (không thuộc tổ chức)</option>
-                  {organizations.map((org) => (
+                  {editTeamOrgChoice && !organizationPicker.rows.some((org) =>
+                    org.organization_id === editTeamOrgChoice.organization_id) && (
+                    <option value={editTeamOrgChoice.organization_id}>{editTeamOrgChoice.name}</option>
+                  )}
+                  {organizationPicker.rows.map((org) => (
                     <option key={org.organization_id} value={String(org.organization_id)}>
                       {org.name}
                     </option>
@@ -9219,10 +9354,10 @@ export default function App() {
         </div>)}</div>}
       </div>}
 
-      <div className="organizations-section" data-testid="organizations-section">
+      <div className="organizations-section" data-testid="organizations-section" ref={organizationsSection}>
         <div className="section-header">
           <div>
-            <h3>Tổ chức Esports ({organizations.length})</h3>
+            <h3>Tổ chức Esports{organizationsVisible ? ` (${organizationDirectory.total})` : ""}</h3>
             <p className="muted small-text">
               Danh sách tổ chức công khai. ADMIN có thể tạo mới; ADMIN hoặc quản lý tổ chức có thể đổi tên.
             </p>
@@ -9232,7 +9367,7 @@ export default function App() {
             className="button secondary small"
             data-testid="organizations-reload-btn"
             disabled={organizationsLoading}
-            onClick={() => void loadOrganizations()}
+            onClick={() => { setOrganizationsVisible(true); organizationDirectory.reload(); }}
           >
             Tải lại
           </button>
@@ -9246,7 +9381,7 @@ export default function App() {
         {organizationsError && (
           <div className="error-banner" data-testid="organizations-error-banner">
             <span>{organizationsError}</span>
-            <button type="button" className="button secondary small" onClick={() => void loadOrganizations()}>
+            <button type="button" className="button secondary small" onClick={() => { setOrganizationsVisible(true); organizationDirectory.reload(); }}>
               Thử lại
             </button>
           </div>
@@ -9291,12 +9426,18 @@ export default function App() {
           </form>
         )}
 
+        {organizationsVisible && (
+          <label className="directory-filter">Tìm tổ chức
+            <input type="search" value={organizationDirectory.query} maxLength={150} placeholder="Tên tổ chức"
+              onChange={(event) => organizationDirectory.search(event.target.value)} />
+          </label>
+        )}
         {organizationsLoading && organizations.length === 0 ? (
           <div className="loading-state" data-testid="organizations-loading">
             <span className="spinner" /> Đang tải danh sách tổ chức...
           </div>
         ) : organizations.length === 0 ? (
-          !organizationsError ? (
+          organizationsVisible && !organizationsError ? (
             <p className="muted" data-testid="organizations-empty">
               Chưa có tổ chức nào.
             </p>
@@ -9328,6 +9469,8 @@ export default function App() {
           </div>
         )}
 
+        <DirectoryPagination page={organizationDirectory.page} total={organizationDirectory.total}
+          loading={organizationsLoading} onPageChange={organizationDirectory.setPage} />
         {orgDetailError && (
           <div className="error-banner" data-testid="org-detail-error-banner">
             {orgDetailError}

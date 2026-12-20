@@ -25,12 +25,17 @@ from routes.chat import router as chat_router
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    if settings.PRODUCTION:
+        secret = settings.JWT_SECRET.strip()
+        if len(secret) < 32 or secret == "replace-with-a-long-random-secret" or "*" in settings.CORS_ORIGINS:
+            raise RuntimeError("Production requires a configured JWT secret and explicit CORS origins")
 
     app = FastAPI(
         title=settings.PROJECT_NAME,
         version=settings.VERSION,
     )
     app.state.login_limiter = RateLimiter()
+    app.state.registration_limiter = RateLimiter()
 
     app.add_middleware(
         CORSMiddleware,

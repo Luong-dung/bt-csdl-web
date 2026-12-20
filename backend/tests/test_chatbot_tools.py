@@ -69,7 +69,7 @@ def keys(value):
 
 def test_every_tool_is_read_only_with_a_strict_schema():
     assert set(TOOLS) == {'search_tournaments', 'get_tournament', 'get_standings', 'get_bracket',
-                          'list_matches', 'search_teams'}
+                          'list_matches', 'search_teams', 'list_games', 'get_team_members'}
     for tool in TOOLS.values():
         assert tool.kind == 'read'
         assert tool.schema()['function']['parameters']['additionalProperties'] is False
@@ -169,7 +169,8 @@ def test_errors_are_returned_to_the_model(scenario, name, arguments, message):
 
 def test_no_tool_result_exposes_private_fields(scenario):
     results = [call(scenario, 'search_tournaments', limit=10), call(scenario, 'search_teams', name='demo', limit=10),
-               call(scenario, 'list_matches', limit=10), call(scenario, 'list_matches', when='recent', limit=10)]
+               call(scenario, 'list_matches', limit=10), call(scenario, 'list_matches', when='recent', limit=10),
+               call(scenario, 'list_games'), call(scenario, 'get_team_members', team='DEMO43')]
     for tid in scenario['ids'].values():
         results += [call(scenario, name, tournament_id=tid) for name in ('get_tournament', 'get_standings', 'get_bracket')]
     text = json.dumps(results, ensure_ascii=False)
@@ -187,6 +188,31 @@ def ask(scenario, question, *replies):
 
 def answer(text):
     return {'role': 'assistant', 'content': text}
+
+
+def test_games_total_matches_catalog(scenario):
+    games = api(scenario, '/catalog/games')
+    listing = call(scenario, 'list_games')
+    assert listing == {'total': len(games), 'games': [game['name'] for game in games], 'next_offset': None}
+    assert call(scenario, 'list_games', offset=len(games)) == {
+        'total': len(games), 'games': [], 'next_offset': None,
+    }
+
+
+def test_team_member_answer_is_rendered_without_sending_handles_to_model(scenario):
+    team = call(scenario, 'get_team_members', team='demo43')
+    assert team['tag'] == 'DEMO43'
+    assert call(scenario, 'get_team_members', team=team['name']) == team
+    assert len(call(scenario, 'get_team_members', team='W48 Demo')['matching_teams']) > 1
+    members = api(scenario, f"/teams/{team['team_id']}/members")
+    model = FakeClient({'tool_calls': [tool_call('get_team_members', {'team': 'DEMO43'})]})
+    with session(scenario['connection']) as db:
+        result = run_chat(db, model, 'Đội DEMO43 gồm những ai?', 4, 4000)
+    assert result.tools_used == ['get_team_members']
+    assert len(model.calls) == 1
+    for member in members:
+        assert member['username'] in result.answer
+        assert member['username'] not in json.dumps(model.calls)
 
 
 def test_sample_question_team_rank(scenario):

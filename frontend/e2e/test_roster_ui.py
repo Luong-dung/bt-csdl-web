@@ -1,3 +1,4 @@
+from helpers import find_tournament_card
 import re
 from datetime import date, timedelta
 from playwright.sync_api import Browser, Page, expect
@@ -34,7 +35,7 @@ def test_approved_team_roster_selection_and_organizer_lock(
     page.get_by_label("Bắt đầu").fill((date.today() + timedelta(days=7)).isoformat())
     page.get_by_role("button", name="Tạo giải đấu").click()
     expect(page.locator(".message.success")).to_contain_text("Đã tạo giải đấu mới")
-    other_card = page.locator(".tournament-card").filter(has_text=other_tournament_name)
+    other_card = find_tournament_card(page, other_tournament_name)
     other_tournament_id = other_card.get_attribute("data-tournament-id")
     assert other_tournament_id is not None
 

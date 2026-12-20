@@ -1,7 +1,9 @@
 """W47-03 (W04-01): organizations. Public read; ADMIN creates; ADMIN or the organization's
 TEAM_MANAGER (ORGANIZATION scope) renames. No delete: teams and scoped assignments reference it."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -9,7 +11,8 @@ from sqlalchemy.orm import Session
 
 from config.database import get_db
 from core.audit import record_audit
-from core.validation import ResourceId
+from core.pagination import paginate
+from core.validation import INT_MAX, ResourceId
 from core.permissions import ORGANIZATION_CREATE
 from middleware.auth import can_manage_organization, get_current_user, require_permission
 from modules.identity.models import User
@@ -78,8 +81,17 @@ def save_with_audit(db: Session, user: User, action: str, organization: Organiza
 
 
 @router.get("", response_model=list[OrganizationRead])
-def list_organizations(db: Session = Depends(get_db)):
-    return db.scalars(select(Organization).order_by(Organization.name, Organization.organization_id)).all()
+def list_organizations(
+    response: Response,
+    db: Session = Depends(get_db),
+    q: Annotated[str, Query(max_length=150)] = "",
+    offset: Annotated[int, Query(ge=0, le=INT_MAX)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+):
+    query = select(Organization).order_by(Organization.name, Organization.organization_id)
+    if term := q.strip():
+        query = query.where(Organization.name.icontains(term, autoescape=True))
+    return paginate(db, query, response, offset, limit)
 
 
 @router.get("/{organization_id}", response_model=OrganizationDetail)

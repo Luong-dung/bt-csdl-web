@@ -115,7 +115,7 @@ def test_admin_dashboard_metrics_shortcuts_roles_and_390px(
 
     # 3. Login as demo_admin and verify dashboard metrics match backend API
     login(page, "demo_admin", demo_password)
-    admin_token = page.evaluate("localStorage.getItem('esports_access_token')")
+    admin_token = page.evaluate("sessionStorage.getItem('esports_access_token')")
     assert admin_token
 
     expected = _api_request(

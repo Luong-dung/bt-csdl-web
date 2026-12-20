@@ -4,6 +4,8 @@ Hướng dẫn dữ liệu và tài khoản demo theo vai trò: [DEMO_DATA.md](d
 
 Nền tảng quản lý giải đấu esports đa game, được xây dựng theo hướng modular monolith để nhóm có thể phát triển độc lập từng module và review chéo qua Pull Request.
 
+[Liquipedia and synthetic data setup](docs/MIXED_DATA.md)
+
 ## Kiến trúc
 
 - **Backend:** Python, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL.

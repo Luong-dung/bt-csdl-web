@@ -99,8 +99,10 @@ Mọi tool chỉ đọc, trả đúng dữ liệu người dùng ẩn danh xem �
 | `get_bracket` | `tournament_id`, `part` (`matches` mặc định / `remaining_teams`), `round?` (1–6, với `matches`), `offset?` | `status` như `get_standings`, `remaining_team_count` (0 khi giải hủy); `part=matches`: các trận theo vòng (`bracket_round`, `position`), hai đội, tỉ số, đội thắng, giờ; `part=remaining_teams`: tên các đội còn tranh giải (rỗng khi giải hủy). Hai danh sách lấy riêng, mỗi danh sách chia phần được, nên nhánh 64 đội tên dài 80 ký tự vẫn vừa 4000 ký tự mỗi lần gọi | "Giải X còn những đội nào?" |
 | `list_matches` | `tournament_id?`, `team_name?`, `when` (`upcoming`/`recent`), `limit≤10` | trận sắp tới (sớm nhất trước, bỏ trận của giải đã kết thúc/hủy) hoặc kết quả mới nhất | "Trận tiếp theo của đội X là khi nào?" |
 | `search_teams` | `name` (tên hoặc tag), `limit≤10` | mã đội, tên, tag, game, tối đa 5 giải đội đã được duyệt | "Đội X đang đá giải nào?" |
+| `list_games` | `offset?` | tổng số game, tên tối đa 20 game và `next_offset` nếu còn | "Có tất cả bao nhiêu game?" |
+| `get_team_members` | `team` (tên, tag hoặc ID đội) | xác định đội; khi khớp duy nhất, backend trả tối đa 20 thành viên đang hoạt động lấy từ thông tin công khai | "Đội X gồm những ai?" |
 
-Không tool nào trả email, username, roster, đơn đăng ký chưa duyệt, phân quyền hay audit (`test_chatbot_tools.py::test_no_tool_result_exposes_private_fields`). Toàn bộ schema 6 tool khoảng 4,5 nghìn ký tự, được gửi kèm mỗi lượt gọi model.
+Kết quả gửi model không chứa email, username, roster thi đấu, đơn đăng ký chưa duyệt, phân quyền hay audit (`test_chatbot_tools.py::test_no_tool_result_exposes_private_fields`). Backend tự định dạng câu trả lời thành viên từ username và vai trò công khai khi tìm thấy đúng đội.
 
 **Chưa làm:** chưa thử với Groq thật (máy chạy test chưa có khóa), nên chưa chốt model mặc định. Khi có khóa, chạy bộ câu mẫu ở mục 5 bằng tay rồi ghi kết quả vào bảng tuần.
 

@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
+from uuid import uuid4
+
 import jwt
 from fastapi import HTTPException, status
 from pwdlib import PasswordHash
@@ -19,7 +21,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 
 def create_access_token(data: dict) -> str:
-    payload = data.copy()
+    payload = {**data, "jti": str(uuid4())}
     payload["exp"] = datetime.now(timezone.utc) + timedelta(
         minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
     )
@@ -28,7 +30,7 @@ def create_access_token(data: dict) -> str:
 
 def decode_access_token(token: str) -> dict:
     try:
-        return jwt.decode(token, settings.JWT_SECRET, algorithms=["HS256"])
+        return jwt.decode(token, settings.JWT_SECRET, algorithms=["HS256"], options={"require": ["exp", "jti"]})
     except jwt.PyJWTError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

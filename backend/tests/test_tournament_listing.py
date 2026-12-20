@@ -150,3 +150,25 @@ def test_roster_rejects_invalid_pagination(session_factory, access, roster, quer
     client, *_ = access
     cup, _ = roster
     assert client.get(f'{URL}/{cup}/teams{query}').status_code == 422
+
+
+def test_liquipedia_records_rank_above_newer_synthetic_records(access, session_factory):
+    client, *_ = access
+    with session_factory.begin() as db:
+        db.add_all([
+            Tournament(name="Real final", game_id=1, status="COMPLETED", start_date=date(2025, 3, 22),
+                       data_source="liquipedia", source_url="https://liquipedia.net/valorant/Example"),
+            Tournament(name="New simulation", game_id=1, status="COMPLETED", start_date=date(2026, 12, 20),
+                       data_source="synthetic"),
+            Team(name="Z real team", game_id=1, tag="LP1", data_source="liquipedia",
+                 source_url="https://liquipedia.net/valorant/Real_Team"),
+            Team(name="A simulated team", game_id=1, tag="SIM1", data_source="synthetic"),
+        ])
+    tournaments = client.get(f"{URL}?limit=1&status=COMPLETED").json()
+    assert tournaments[0]["name"] == "Real final"
+    assert tournaments[0]["data_source"] == "liquipedia"
+    assert names(client.get(f"{URL}?limit=1&offset=1&status=COMPLETED")) == ["New simulation"]
+    team = client.get("/api/v1/teams?limit=1").json()[0]
+    assert team["name"] == "Z real team"
+    assert team["source_url"].endswith("/Real_Team")
+    assert names(client.get("/api/v1/teams?q=simulated")) == ["A simulated team"]

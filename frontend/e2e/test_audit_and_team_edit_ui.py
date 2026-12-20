@@ -66,7 +66,7 @@ def test_audit_logs_admin_and_tournament_filters_diff_pagination_and_390px(
     page: Page, browser, app_base_url: str, api_base_url: str, demo_password: str
 ):
     login(page, "demo_organizer", demo_password)
-    org_token = page.evaluate("localStorage.getItem('esports_access_token')")
+    org_token = page.evaluate("sessionStorage.getItem('esports_access_token')")
     assert org_token
 
     ctx = _create_upcoming_tournament(page, api_base_url, org_token, prefix="audt")
@@ -214,7 +214,7 @@ def test_team_org_edit_capabilities_409_preserve_input_and_tournament_delete(
     # 1) ADMIN creates & renames Organization, hits real 409 duplicate name preserving input,
     #    and verifies ORGANIZATION_UPDATED before/after diff in Admin Audit Log.
     login(page, "demo_admin", demo_password)
-    admin_token = page.evaluate("localStorage.getItem('esports_access_token')")
+    admin_token = page.evaluate("sessionStorage.getItem('esports_access_token')")
     assert admin_token
 
     org_a_name = f"OrgAlpha {unique_username('orga')[-6:]}"
@@ -285,7 +285,7 @@ def test_team_org_edit_capabilities_409_preserve_input_and_tournament_delete(
         mgr_username = unique_username("teamedit")
         register_user(mgr_page, mgr_username)
         login(mgr_page, mgr_username)
-        mgr_token = mgr_page.evaluate("localStorage.getItem('esports_access_token')")
+        mgr_token = mgr_page.evaluate("sessionStorage.getItem('esports_access_token')")
         assert mgr_token
 
         # Non-admin must NOT see org create form
@@ -447,10 +447,13 @@ def test_team_org_edit_capabilities_409_preserve_input_and_tournament_delete(
     viewer_page.set_default_timeout(10_000)
     try:
         viewer_page.goto(app_base_url)
+        viewer_page.locator('button[title^="Team /"]').click()
+        viewer_page.locator("#teams > .directory-filter input").fill(final_name)
         viewer_card = viewer_page.locator(".team-list article").filter(has_text=final_name)
         viewer_card.get_by_role("button", name="Xem đội").click()
         expect(viewer_page.locator('[data-testid="team-edit-open-btn"]')).to_have_count(0)
         expect(viewer_page.locator('[data-testid="org-create-form"]')).to_have_count(0)
+        viewer_page.get_by_test_id("organizations-section").locator(".section-header").scroll_into_view_if_needed()
         viewer_page.locator(f'[data-testid="org-view-btn-{org_a_id}"]').click()
         expect(viewer_page.locator('[data-testid="org-detail-panel"]')).to_be_visible()
         expect(viewer_page.locator('[data-testid="org-edit-open-btn"]')).to_have_count(0)
@@ -463,7 +466,7 @@ def test_team_org_edit_capabilities_409_preserve_input_and_tournament_delete(
     try:
         org_page.goto(app_base_url)
         login(org_page, "demo_organizer", demo_password)
-        org_token = org_page.evaluate("localStorage.getItem('esports_access_token')")
+        org_token = org_page.evaluate("sessionStorage.getItem('esports_access_token')")
         assert org_token
 
         t_conflict = _create_upcoming_tournament(org_page, api_base_url, org_token, prefix="del409")
@@ -513,7 +516,7 @@ def test_audit_and_team_edit_anti_stale_guards_double_submit_and_401(
     page: Page, api_base_url: str, demo_password: str
 ):
     login(page, "demo_organizer", demo_password)
-    org_token = page.evaluate("localStorage.getItem('esports_access_token')")
+    org_token = page.evaluate("sessionStorage.getItem('esports_access_token')")
     assert org_token
 
     t_a = _create_upcoming_tournament(page, api_base_url, org_token, prefix="stla")

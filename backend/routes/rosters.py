@@ -1,6 +1,8 @@
 """Roster reads, draft replacement (W44-2-03) and the tournament-wide snapshot lock (W44-2-04)."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -13,11 +15,11 @@ from core.rosters import (
     lock_roster_memberships, lock_roster_rows, roster_permissions,
 )
 from core.tournaments import get_managed_tournament, get_tournament_or_404
-from core.validation import ResourceId
+from core.validation import DbId, ResourceId
 from middleware.auth import can_manage_tournament, get_current_user, get_optional_user
 from modules.identity.models import User
 from modules.teams.models import Team
-from modules.tournaments.models import TournamentRoster
+from modules.tournaments.models import TournamentRegistration, TournamentRoster
 from modules.tournaments.roster_schemas import (
     RosterCapabilities, RosterLockRead, RosterMemberRead, RosterRead, RosterReplace,
 )
@@ -103,6 +105,25 @@ def lock_roster(tournament_id: ResourceId, user: User = Depends(get_current_user
         db.rollback()
         raise
     return result
+
+
+@router.get('/roster-statuses', response_model=dict[int, bool])
+def roster_statuses(
+    tournament_id: ResourceId,
+    team_ids: Annotated[list[DbId], Query(min_length=1, max_length=50)],
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    get_managed_tournament(db, tournament_id, user)
+    approved = db.scalars(select(TournamentRegistration.team_id).where(
+        TournamentRegistration.tournament_id == tournament_id,
+        TournamentRegistration.status == 'APPROVED', TournamentRegistration.team_id.in_(team_ids),
+    )).all()
+    players = set(db.scalars(select(TournamentRoster.team_id).where(
+        TournamentRoster.tournament_id == tournament_id,
+        TournamentRoster.role_in_team == 'PLAYER', TournamentRoster.team_id.in_(approved),
+    ).distinct()))
+    return {team_id: team_id in players for team_id in approved}
 
 
 @router.get('/teams/{team_id}/roster/capabilities', response_model=RosterCapabilities)

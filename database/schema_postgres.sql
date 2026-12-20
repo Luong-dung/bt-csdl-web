@@ -5,6 +5,14 @@ CREATE TABLE roles (
     role_id SERIAL PRIMARY KEY,
     role_name VARCHAR(50) NOT NULL UNIQUE
 );
+CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
+
+CREATE TABLE revoked_access_tokens (
+    token_id VARCHAR(36) PRIMARY KEY,
+    expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX ix_revoked_access_tokens_expires_at ON revoked_access_tokens (expires_at);
+
 CREATE TABLE permissions (
     permission_id SERIAL PRIMARY KEY,
     permission_name VARCHAR(100) NOT NULL UNIQUE,
@@ -27,6 +35,9 @@ CREATE TABLE users (
     avatar_url VARCHAR(255),
     created_at TIMESTAMPTZ DEFAULT now()
 );
+CREATE INDEX ix_users_username_trgm ON users USING gin (username public.gin_trgm_ops);
+CREATE INDEX ix_users_real_name_trgm ON users USING gin (real_name public.gin_trgm_ops);
+
 CREATE TABLE role_assignments (
     assignment_id SERIAL PRIMARY KEY,
     user_id INT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
@@ -92,9 +103,17 @@ CREATE TABLE teams (
     game_id INT NOT NULL REFERENCES games(game_id),
     name VARCHAR(100) NOT NULL,
     tag VARCHAR(10) NOT NULL UNIQUE,
+    data_source VARCHAR(12) NOT NULL DEFAULT 'local',
+    source_url VARCHAR(512),
+    CONSTRAINT uq_teams_source_url UNIQUE (source_url),
+    CONSTRAINT ck_teams_data_source CHECK (
+        (data_source = 'liquipedia' AND source_url IS NOT NULL)
+        OR (data_source IN ('local', 'synthetic') AND source_url IS NULL)
+    ),
     logo_url VARCHAR(255),
     created_at TIMESTAMPTZ NOT NULL
 );
+CREATE INDEX ix_teams_source_name_id ON teams (data_source, name, team_id);
 CREATE TABLE team_memberships (
     membership_id SERIAL PRIMARY KEY,
     team_id INT NOT NULL REFERENCES teams(team_id) ON DELETE CASCADE,
@@ -115,6 +134,13 @@ CREATE TABLE tournaments (
     start_date DATE NOT NULL,
     end_date DATE,
     status VARCHAR(20) NOT NULL,
+    data_source VARCHAR(12) NOT NULL DEFAULT 'local',
+    source_url VARCHAR(512),
+    CONSTRAINT uq_tournaments_source_url UNIQUE (source_url),
+    CONSTRAINT ck_tournaments_data_source CHECK (
+        (data_source = 'liquipedia' AND source_url IS NOT NULL)
+        OR (data_source IN ('local', 'synthetic') AND source_url IS NULL)
+    ),
     description TEXT,
     created_by INT REFERENCES users(user_id) ON DELETE SET NULL,
     roster_locked_at TIMESTAMPTZ,
@@ -125,6 +151,7 @@ CREATE TABLE tournaments (
     CONSTRAINT ck_tournaments_dates CHECK (end_date IS NULL OR end_date >= start_date),
     CONSTRAINT ck_tournaments_roster_lock CHECK (roster_locked_at IS NOT NULL OR roster_locked_by IS NULL)
 );
+CREATE INDEX ix_tournaments_source_start_id ON tournaments (data_source, start_date DESC, tournament_id DESC);
 CREATE INDEX ix_tournaments_start_id ON tournaments (start_date, tournament_id);
 CREATE INDEX ix_tournaments_status_start_id ON tournaments (status, start_date, tournament_id);
 CREATE INDEX ix_tournaments_game_start_id ON tournaments (game_id, start_date, tournament_id);

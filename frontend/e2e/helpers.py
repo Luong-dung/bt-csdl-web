@@ -39,7 +39,7 @@ def create_team(page: Page, team_name: str, tag: str) -> None:
     page.locator("form.team-form select[name='game_id']").select_option(label="VALORANT")
     page.get_by_role("button", name="Tạo đội").click()
     expect(page.locator(".message.success")).to_contain_text("Tạo đội thành công")
-    expect(page.locator(".team-list article").filter(has_text=team_name)).to_be_visible()
+    find_team_card(page, team_name)
 
 
 def wait_for_held_request(
@@ -54,3 +54,30 @@ def wait_for_held_request(
     )
     return requests
 
+
+
+def find_team_card(page: Page, team_name: str):
+    page.locator('button[title^="Team /"]').click()
+    page.locator("#teams > .directory-filter input").fill(team_name)
+    card = page.locator(".team-list article").filter(has_text=team_name)
+    expect(card).to_be_visible()
+    return card
+
+
+def find_tournament_card(page: Page, name: str):
+    grid = page.locator(".tournament-grid .tournament-card")
+    expect(grid.first).to_be_visible()
+    card = grid.filter(has_text=name)
+    while card.count() == 0:
+        next_page = page.locator(".tournament-zone .pagination button").last
+        if not next_page.count() or not next_page.is_enabled():
+            break
+        before = grid.evaluate_all("cards => cards.map(card => card.dataset.tournamentId)")
+        next_page.click()
+        page.wait_for_function("""before => {
+            const ids = Array.from(document.querySelectorAll('.tournament-grid .tournament-card'))
+                .map(card => card.dataset.tournamentId);
+            return ids.length > 0 && JSON.stringify(ids) !== JSON.stringify(before);
+        }""",arg=before)
+    expect(card).to_be_visible()
+    return card

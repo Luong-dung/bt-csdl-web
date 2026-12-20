@@ -16,7 +16,7 @@ def test_registration_login_session_and_logout(page: Page):
 
     register_user(page, username, password)
     login(page, username, password)
-    assert page.evaluate("localStorage.getItem('esports_access_token')")
+    assert page.evaluate("sessionStorage.getItem('esports_access_token')")
 
     page.reload()
     expect(page.get_by_role("heading", name="Tài khoản đã xác thực")).to_be_visible()
@@ -24,4 +24,4 @@ def test_registration_login_session_and_logout(page: Page):
 
     page.get_by_role("button", name="Đăng xuất").click()
     expect(page.get_by_role("heading", name="Đăng nhập")).to_be_visible()
-    assert page.evaluate("localStorage.getItem('esports_access_token')") is None
+    assert page.evaluate("sessionStorage.getItem('esports_access_token')") is None

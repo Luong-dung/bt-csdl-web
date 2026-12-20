@@ -8,13 +8,13 @@ After waiting for a lock, always recheck permission, tournament and match state.
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, or_, select
+from sqlalchemy.orm import Session, object_session
 
 from core.rosters import approved_team
 from core.tournaments import get_tournament_or_404, lock_tournament_as
-from middleware.auth import can_manage_tournament
-from modules.identity.models import User
+from middleware.auth import active_assignments, can_manage_tournament, has_scoped_role
+from modules.identity.models import Role, RoleAssignment, User
 from modules.teams.models import Team, TeamMembership
 from modules.tournaments.models import Match, Stage, Tournament, TournamentRoster
 
@@ -25,11 +25,7 @@ def is_tournament_referee(tournament: Tournament, user: User) -> bool:
 
     A REFEREE role on the user, a GLOBAL assignment or one for another tournament grants nothing.
     """
-    return any(
-        a.role.role_name == 'REFEREE' and a.scope_type == 'TOURNAMENT'
-        and a.scope_id == tournament.tournament_id
-        for a in user.assignments
-    )
+    return has_scoped_role(user, "REFEREE", "TOURNAMENT", tournament.tournament_id)
 
 
 def can_manage_matches(tournament: Tournament, user: User) -> bool:
@@ -39,12 +35,11 @@ def can_manage_matches(tournament: Tournament, user: User) -> bool:
 
 def manages_team(user: User, team_ids: list[int], organization_ids: set[int]) -> bool:
     """Active scoped TEAM_MANAGER of one of these teams (TEAM) or of their organization (ORGANIZATION)."""
-    return any(
-        a.role.role_name == 'TEAM_MANAGER' and getattr(a, 'revoked_at', None) is None
-        and ((a.scope_type == 'TEAM' and a.scope_id in team_ids)
-             or (a.scope_type == 'ORGANIZATION' and a.scope_id in organization_ids))
-        for a in user.assignments
-    )
+    query = active_assignments(user).join(Role).where(Role.role_name == 'TEAM_MANAGER', or_(
+        and_(RoleAssignment.scope_type == 'TEAM', RoleAssignment.scope_id.in_(team_ids)),
+        and_(RoleAssignment.scope_type == 'ORGANIZATION', RoleAssignment.scope_id.in_(organization_ids)),
+    ))
+    return bool(object_session(user).scalar(select(query.exists())))
 
 
 def plays_in_match(db: Session, match: Match | None, user: User) -> bool:
