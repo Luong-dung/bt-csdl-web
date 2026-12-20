@@ -1,4 +1,4 @@
-from helpers import find_tournament_card
+from helpers import find_team_card, find_tournament_card
 import re
 from datetime import date, timedelta
 from playwright.sync_api import Browser, Page, expect
@@ -211,9 +211,7 @@ def test_approved_team_roster_selection_and_organizer_lock(
         expect(roster_panel.locator(".roster-members-grid")).to_contain_text(player)
 
         # Membership may change after lock, but the tournament snapshot must remain intact.
-        manager_page.locator(".team-list article").filter(has_text=team_name).get_by_role(
-            "button", name="Xem đội"
-        ).click()
+        find_team_card(manager_page, team_name).get_by_role("button", name="Xem đội").click()
         team_detail = manager_page.locator(".team-detail")
         member_row = team_detail.locator(".member-row").filter(has_text=player)
         expect(member_row).to_contain_text("PLAYER · Đang hoạt động")

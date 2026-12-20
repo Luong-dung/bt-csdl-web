@@ -1,7 +1,7 @@
 from datetime import date, timedelta
 
 import pytest
-from fastapi import Header, HTTPException
+from fastapi import Depends, Header, HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -40,16 +40,10 @@ def client(session_factory):
         finally:
             db.close()
 
-    def override_user(x_test_user: str | None = Header(default=None)):
+    def override_user(x_test_user: str | None = Header(default=None), db=Depends(get_db)):
         if x_test_user is None:
             raise HTTPException(status_code=401, detail="Not authenticated")
-        db = session_factory()
-        user = db.scalar(select(User).where(User.username == x_test_user))
-        user.role  # load before the session closes
-        for assignment in user.assignments:
-            assignment.role
-        db.close()
-        return user
+        return db.scalar(select(User).where(User.username == x_test_user))
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = override_user
