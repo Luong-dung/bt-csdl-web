@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import inspect, text
 
 import main  # noqa: F401  (register all SQLAlchemy models on Base.metadata for SQLite create_all)
@@ -57,7 +58,8 @@ def test_k49a08b00001_downgrade_and_upgrade_round_trip(request):
     config.attributes["connection"] = conn
     config.attributes["version_table_schema"] = schema
 
-    assert conn.scalar(text("SELECT version_num FROM alembic_version")) == CURRENT_REVISION
+    head = ScriptDirectory.from_config(config).get_current_head()
+    assert conn.scalar(text("SELECT version_num FROM alembic_version")) == head
 
     command.downgrade(config, PREV_REVISION)
     conn.execute(text(f'SET LOCAL search_path TO "{schema}"'))
@@ -65,13 +67,15 @@ def test_k49a08b00001_downgrade_and_upgrade_round_trip(request):
     for table, name, _ in EXPECTED_INDEXES:
         assert name not in _index_map(conn, table), f"Index {name} was not removed on downgrade"
 
-    command.upgrade(config, "head")
+    command.upgrade(config, CURRENT_REVISION)
     conn.execute(text(f'SET LOCAL search_path TO "{schema}"'))
     assert conn.scalar(text("SELECT version_num FROM alembic_version")) == CURRENT_REVISION
     for table, name, columns in EXPECTED_INDEXES:
         indexes = _index_map(conn, table)
         assert name in indexes, f"Index {name} was not recreated on upgrade"
         assert indexes[name] == columns
+    command.upgrade(config, head)
+    assert conn.scalar(text("SELECT version_num FROM alembic_version")) == head
 
 
 def test_postgres_planner_uses_new_indexes_when_seqscan_disabled(request):
@@ -80,6 +84,10 @@ def test_postgres_planner_uses_new_indexes_when_seqscan_disabled(request):
 
     factory = request.getfixturevalue("postgres_session_factory")
     queries = (
+        (
+            "ix_tournaments_source_start_id",
+            "SELECT tournament_id FROM tournaments ORDER BY data_source, start_date DESC, tournament_id DESC LIMIT 50",
+        ),
         (
             "ix_tournaments_start_id",
             "SELECT tournament_id FROM tournaments ORDER BY start_date DESC, tournament_id DESC LIMIT 50",
@@ -115,6 +123,17 @@ def test_postgres_planner_uses_new_indexes_when_seqscan_disabled(request):
     )
 
     with factory() as db:
+        # Give PostgreSQL statistics and enough rows for ORDER BY / LIMIT to prefer the ordered scan.
+        db.execute(text("""
+            INSERT INTO tournaments (game_id, name, format, start_date, status, data_source, created_at)
+            SELECT games.game_id, 'Planner cup ' || sample.n, 'SINGLE_ELIM',
+                   DATE '2026-01-01' + sample.n,
+                   CASE WHEN sample.n % 16 = 0 THEN 'ONGOING' ELSE 'COMPLETED' END,
+                   CASE WHEN sample.n % 4 = 0 THEN 'local' ELSE 'synthetic' END,
+                   CURRENT_TIMESTAMP
+            FROM games CROSS JOIN generate_series(1, 2048) AS sample(n)
+        """))
+        db.execute(text("ANALYZE tournaments"))
         db.execute(text("SET LOCAL enable_seqscan = off"))
         for expected_index, sql in queries:
             plan = "\n".join(db.execute(text(f"EXPLAIN {sql}")).scalars().all())

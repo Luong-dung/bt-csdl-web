@@ -24,7 +24,7 @@ from core.matches import (
     match_cancellable, match_editable, match_result_open, match_startable, match_state, to_utc,
 )
 from core.tournaments import get_managed_tournament, get_tournament_or_404
-from core.validation import INT_MAX, ResourceId
+from core.validation import DbId, INT_MAX, ResourceId
 from middleware.auth import get_current_user
 from modules.identity.models import User
 from modules.tournaments.match_schemas import MatchRead, match_read, match_reads
@@ -169,6 +169,21 @@ def create_match(tournament_id: ResourceId, data: MatchCreate,
     return result
 
 
+@router.get('/capabilities', response_model=list[MatchCapabilities])
+def list_match_capabilities(
+    tournament_id: ResourceId,
+    match_ids: Annotated[list[DbId], Query(min_length=1, max_length=50)],
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    tournament = get_tournament_or_404(db, tournament_id)
+    matches = {match.match_id: match for match in db.scalars(select(Match).where(
+        Match.tournament_id == tournament_id, Match.match_id.in_(match_ids)
+    ))}
+    return [build_match_capabilities(db, tournament, matches[match_id], user)
+            for match_id in dict.fromkeys(match_ids) if match_id in matches]
+
+
 @router.get('/{match_id}', response_model=MatchRead)
 def get_match(tournament_id: ResourceId, match_id: ResourceId, db: Session = Depends(get_db)):
     get_tournament_or_404(db, tournament_id)
@@ -280,6 +295,11 @@ def match_capabilities(tournament_id: ResourceId, match_id: ResourceId,
     """Hints for the current user only; every mutation above rechecks the same policies."""
     tournament = get_tournament_or_404(db, tournament_id)
     match = get_match_or_404(db, tournament_id, match_id)
+    return build_match_capabilities(db, tournament, match, user)
+
+
+def build_match_capabilities(db: Session, tournament: Tournament, match: Match, user: User) -> MatchCapabilities:
+    match_id = match.match_id
     editable = (can_manage_matches(tournament, user) and match_editable(tournament, match)
                 and not has_bracket_link(db, match))
     managed = managed_match(db, match_id) is not None

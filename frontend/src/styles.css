@@ -220,6 +220,7 @@ body::before { content: ""; position: fixed; inset: 0; pointer-events: none; opa
 
 /* Pagination controls */
 .pagination-controls { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 16px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.directory-filter { display: grid; gap: 6px; max-width: 28rem; margin: 12px 0 16px; }
 .pagination-info { font-size: 13px; color: var(--subtle); font-weight: 500; }
 
 /* Nexus Arena visual system */
@@ -5814,3 +5815,6 @@ body::before { display: none; }
     transition-duration: .01ms !important;
   }
 }
+
+.catalog-source { display: block; margin-block: .25rem; }
+.catalog-source a { color: inherit; text-decoration: underline; }

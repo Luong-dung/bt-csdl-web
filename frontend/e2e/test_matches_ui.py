@@ -56,7 +56,7 @@ def _setup_locked_tournament_with_two_teams(
     page: Page, api_base_url: str, demo_password: str, *, lock_roster: bool = True
 ) -> dict:
     login(page, "demo_organizer", demo_password)
-    organizer_token = page.evaluate("localStorage.getItem('esports_access_token')")
+    organizer_token = page.evaluate("sessionStorage.getItem('esports_access_token')")
     assert organizer_token
 
     games = _api_request(page, "GET", f"{api_base_url}/catalog/games")
@@ -300,7 +300,7 @@ def test_match_capability_strict_gating_and_403_refresh_preserves_form(
     match_id = created_match["match_id"]
 
     # 1. When /capabilities fails (e.g., 404/network), UI must NOT infer permissions from can_manage_matches && PENDING
-    match_cap_url = f"**/api/v1/tournaments/{tournament_id}/matches/{match_id}/capabilities"
+    match_cap_url = f"**/api/v1/tournaments/{tournament_id}/matches/capabilities?*"
     page.route(match_cap_url, lambda route: route.fulfill(status=404, body=json.dumps({"detail": "Not found"})))
     try:
         open_tournament(page, str(tournament_id), tournament_name)
@@ -348,7 +348,7 @@ def test_match_capability_strict_gating_and_403_refresh_preserves_form(
         lambda route: route.fulfill(
             status=200,
             content_type="application/json",
-            body=json.dumps(revoked_cap),
+            body=json.dumps([revoked_cap]),
         ),
     )
     try:
@@ -987,7 +987,7 @@ def test_retry_tournament_capabilities_loads_player_roster_badge(
     page: Page, api_base_url: str, demo_password: str
 ):
     login(page, "demo_organizer", demo_password)
-    organizer_token = page.evaluate("localStorage.getItem('esports_access_token')")
+    organizer_token = page.evaluate("sessionStorage.getItem('esports_access_token')")
     assert organizer_token
 
     games = _api_request(page, "GET", f"{api_base_url}/catalog/games")

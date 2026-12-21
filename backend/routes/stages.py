@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -100,6 +100,15 @@ def list_stages(tournament_id: ResourceId, response: Response, db: Session = Dep
     get_tournament_or_404(db, tournament_id)
     query = select(Stage).where(Stage.tournament_id == tournament_id).order_by(Stage.sequence_order, Stage.stage_id)
     return paginate(db, query, response, offset, limit)
+
+
+@router.get('/match-counts', response_model=dict[int, int])
+def stage_match_counts(tournament_id: ResourceId, db: Session = Depends(get_db)):
+    get_tournament_or_404(db, tournament_id)
+    rows = db.execute(select(Match.stage_id, func.count()).where(
+        Match.tournament_id == tournament_id
+    ).group_by(Match.stage_id))
+    return {stage_id: count for stage_id, count in rows}
 
 
 @router.post('', response_model=StageRead, status_code=201)

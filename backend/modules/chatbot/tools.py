@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -21,7 +21,8 @@ from core.brackets import get_bracket
 from core.matches import as_utc
 from core.standings import bracket_standings
 from modules.catalog.models import CompetitionArea, Game
-from modules.teams.models import Team
+from modules.identity.models import User
+from modules.teams.models import Team, TeamMembership
 from modules.tournaments.match_schemas import MatchRead, match_reads
 from modules.tournaments.models import BracketMatch, Match, Stage, Tournament, TournamentRegistration
 
@@ -58,10 +59,17 @@ def search_tournaments(db: Session, args: SearchTournamentsArgs) -> list[dict[st
     query = (select(Tournament.tournament_id, Tournament.name, Tournament.status, Tournament.format,
                     Tournament.start_date, Tournament.end_date, Game.name)
              .join(Game, Game.game_id == Tournament.game_id)
-             .order_by(Tournament.start_date.desc(), Tournament.tournament_id.desc())
+             .order_by(Tournament.data_source, Tournament.start_date.desc(), Tournament.tournament_id.desc())
              .limit(args.limit))
     if args.name and args.name.strip():
-        query = query.where(func.lower(Tournament.name).contains(args.name.strip().lower(), autoescape=True))
+        name = args.name.strip()
+        literal = contains(Tournament.name, name)
+        words = name.split()
+        if len(words) > 1 and all(word.isalnum() for word in words):
+            # Wiki titles often contain separators that users and models omit.
+            query = query.where(or_(literal, Tournament.name.ilike("%" + "%".join(words) + "%")))
+        else:
+            query = query.where(literal)
     if args.status:
         query = query.where(Tournament.status == args.status)
     return [{"tournament_id": tid, "name": name, "status": status, "format": fmt, "game": game,
@@ -256,7 +264,7 @@ def search_teams(db: Session, args: TeamsArgs) -> list[dict[str, Any]]:
     rows = db.execute(select(Team.team_id, Team.name, Team.tag, Game.name)
                       .join(Game, Game.game_id == Team.game_id)
                       .where(or_(contains(Team.name, args.name), contains(Team.tag, args.name)))
-                      .order_by(Team.name, Team.team_id).limit(args.limit)).all()
+                      .order_by(Team.data_source, Team.name, Team.team_id).limit(args.limit)).all()
     entered: dict[int, list[dict[str, Any]]] = {row[0]: [] for row in rows}
     if entered:
         # Only APPROVED registrations are public (same as GET /tournaments/{id}/teams).
@@ -272,7 +280,71 @@ def search_teams(db: Session, args: TeamsArgs) -> list[dict[str, Any]]:
             for tid, name, tag, game in rows]
 
 
+class GamesArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    offset: int = Field(default=0, ge=0, le=INT_MAX)
+
+
+def list_games(db: Session, args: GamesArgs) -> dict[str, Any]:
+    total = db.scalar(select(func.count()).select_from(Game))
+    names = list(db.scalars(select(Game.name).order_by(Game.name).offset(args.offset).limit(20)))
+    end = args.offset + len(names)
+    return {"total": total, "games": names, "next_offset": end if end < total else None}
+
+
+class TeamMembersArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    team: str = Field(min_length=1, max_length=100, description="Tên, tag hoặc ID của đội")
+
+
+def find_team_for_members(db: Session, args: TeamMembersArgs) -> dict[str, Any]:
+    query = select(Team.team_id, Team.name, Team.tag)
+    if args.team.isascii() and args.team.isdecimal() and len(args.team) <= 10:
+        team_id = int(args.team)
+        rows = db.execute(query.where(Team.team_id == team_id)).all() if team_id <= INT_MAX else []
+    else:
+        term = args.team.lower()
+        exact = or_(func.lower(Team.name) == term, func.lower(Team.tag) == term)
+        rows = db.execute(
+            query.where(or_(contains(Team.name, term), contains(Team.tag, term)))
+            .order_by(case((exact, 0), else_=1), Team.name, Team.team_id).limit(5)
+        ).all()
+        precise = [row for row in rows if term in (row.name.lower(), row.tag.lower())]
+        if precise:
+            rows = precise
+    if not rows:
+        return {"error": "Không tìm thấy đội. Hãy kiểm tra tên hoặc tag."}
+    teams = [row._asdict() for row in rows]
+    return teams[0] if len(teams) == 1 else {"matching_teams": teams}
+
+
+def public_team_members_answer(db: Session, team: dict[str, Any]) -> str:
+    # Render the same active handles as the public team endpoint locally, outside the model context.
+    members = db.execute(
+        select(User.username, TeamMembership.role_in_team)
+        .join(TeamMembership, TeamMembership.user_id == User.user_id)
+        .where(TeamMembership.team_id == team["team_id"], TeamMembership.status == "ACTIVE")
+        .order_by(TeamMembership.joined_date, TeamMembership.membership_id)
+        .limit(21)
+    ).all()
+    label = f'{team["name"]} ({team["tag"]})'
+    if not members:
+        return f"{label} chưa có thành viên đang hoạt động."
+    roles = {"MANAGER": "Quản lý", "COACH": "Huấn luyện viên", "PLAYER": "Tuyển thủ", "SUBSTITUTE": "Dự bị"}
+    intro = f"{label} có {len(members)} thành viên đang hoạt động:"
+    if len(members) > 20:
+        intro = f"20 thành viên đang hoạt động đầu tiên của {label}:"
+    return "\n".join([intro, *(f"• {name} — {roles.get(role, role)}" for name, role in members[:20])])
+
+
 TOOLS: dict[str, ChatTool] = {tool.name: tool for tool in [
+    ChatTool("list_games",
+             "Đếm tổng số game trong danh mục của hệ thống và lấy tên game. Nếu next_offset khác null thì còn game.",
+             GamesArgs, list_games),
+    ChatTool("get_team_members",
+             "Dùng khi hỏi một đội gồm những ai, danh sách thành viên, tuyển thủ hoặc quản lý. "
+             "Truyền tên đội, tag hoặc ID. Nếu có nhiều đội trùng, hỏi người dùng chọn theo tag hoặc ID.",
+             TeamMembersArgs, find_team_for_members),
     ChatTool("search_tournaments",
              "Tìm giải đấu theo một phần tên và/hoặc trạng thái. Trả về mã giải (tournament_id), "
              "tên, trạng thái, thể thức, game và ngày bắt đầu/kết thúc.",

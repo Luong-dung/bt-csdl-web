@@ -13,7 +13,7 @@ JOIN (
 ) g ON g.game_no=mod(i-1,4);
 
 INSERT INTO tournaments (tournament_id, game_id, area_id, name, format, start_date, end_date,
-                         status, description, created_by, roster_locked_at, roster_locked_by, created_at)
+                         status, description, created_by, roster_locked_at, roster_locked_by, created_at, data_source)
 SELECT tid, game_id, area_id,
        'SIM ' || (ARRAY['Mua Sao','Song Xanh','May Bac','Gio Dem','Trang Non','Bien Xa'])[1+mod(tid,6)] || ' Cup ' || tid,
        'SINGLE_ELIM', start_date, start_date+3, status,
@@ -21,7 +21,7 @@ SELECT tid, game_id, area_id,
               'Cup theo mua danh cho cac doi tong hop.','Giai mo rong cua cum cong dong gia lap.'])[1+mod(tid/6,4)]
        || ' 16 doi, BO3. Du lieu tong hop W49-06.', 1,
        CASE WHEN status='UPCOMING' THEN %(as_of)s::date ELSE start_date-1 END, 1,
-       LEAST(start_date-20,%(as_of)s::date-10)
+       LEAST(start_date-20,%(as_of)s::date-10), 'synthetic'
 FROM sim_tournament
 JOIN competition_areas ON code=(ARRAY['VN','GLOBAL','APAC','VN-HCM'])[1+mod(tid/4,4)];
 

@@ -3,11 +3,13 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from config.database import get_db
+from core.pagination import TOTAL_COUNT_HEADER as TOTAL_COUNT_HEADER
+from core.pagination import paginate
 from core.validation import DbId, INT_MAX, ResourceId
 from core.audit import record_audit
 from core.brackets import get_bracket, tournament_completion_error
@@ -107,6 +109,8 @@ class TournamentRead(BaseModel):
     description: str | None
     created_by: int | None
     created_at: datetime
+    data_source: str = "local"
+    source_url: str | None = None
 
 
 def ensure_references(db: Session, game_id: int | None, area_id: int | None):
@@ -132,15 +136,6 @@ def commit_tournament(db: Session, tournament: Tournament, user: User, action: s
     return tournament
 
 
-TOTAL_COUNT_HEADER = "X-Total-Count"
-
-
-def paginate(db: Session, query, response: Response, offset: int, limit: int):
-    # The total ignores offset/limit so the UI can render page controls from one request.
-    response.headers[TOTAL_COUNT_HEADER] = str(db.scalar(select(func.count()).select_from(query.order_by(None).subquery())))
-    return db.scalars(query.offset(offset).limit(limit)).all()
-
-
 @router.get("", response_model=list[TournamentRead])
 def list_tournaments(
     response: Response,
@@ -151,7 +146,9 @@ def list_tournaments(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     db: Session = Depends(get_db),
 ):
-    query = select(Tournament).order_by(Tournament.start_date.desc(), Tournament.tournament_id.desc())
+    query = select(Tournament).order_by(
+        Tournament.data_source, Tournament.start_date.desc(), Tournament.tournament_id.desc()
+    )
     if game_id is not None:
         query = query.where(Tournament.game_id == game_id)
     if area_id is not None:

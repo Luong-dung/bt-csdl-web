@@ -21,7 +21,7 @@ def test_scoped_organizer_assignment_controls_tournament_ui(
     page: Page, browser, app_base_url: str, api_base_url: str, demo_password: str
 ):
     target_name, target_id = create_tournament(page, demo_password)
-    organizer_token = page.evaluate("localStorage.getItem('esports_access_token')")
+    organizer_token = page.evaluate("sessionStorage.getItem('esports_access_token')")
     assert organizer_token
     games = _api_json(page, "GET", f"{api_base_url}/catalog/games")
     game_id = next(game["game_id"] for game in games if game["slug"] == "valorant")

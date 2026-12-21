@@ -33,10 +33,16 @@ class User(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     role = relationship("Role", back_populates="users")
-    # Only active (not revoked) assignments grant anything; every checker reads this collection.
+    # Compatibility collection for callers that need all active assignments.
     assignments = relationship("RoleAssignment", viewonly=True,
                                primaryjoin="and_(User.user_id == RoleAssignment.user_id, RoleAssignment.revoked_at.is_(None))")
     audit_logs = relationship("AuditLog", back_populates="user")
+
+class RevokedAccessToken(Base):
+    __tablename__ = "revoked_access_tokens"
+    token_id = Column(String(36), primary_key=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
+
 
 class Permission(Base):
     __tablename__ = "permissions"

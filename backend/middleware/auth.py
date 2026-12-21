@@ -1,10 +1,11 @@
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, or_, select
+from sqlalchemy.orm import Session, object_session
 
 from config.database import get_db
 from core.security import decode_access_token
-from modules.identity.models import User
+from modules.identity.models import Permission, RevokedAccessToken, Role, RoleAssignment, User
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/v1/auth/login")
 optional_oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/v1/auth/login", auto_error=False)
@@ -21,6 +22,9 @@ def get_current_user(
         or not 0 < int(user_id) <= 2147483647
     ):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token không hợp lệ", headers={"WWW-Authenticate": "Bearer"})
+    token_id = payload["jti"]
+    if len(token_id) != 36 or db.get(RevokedAccessToken, token_id) is not None:
+        raise HTTPException(status_code=401, detail="Session expired", headers={"WWW-Authenticate": "Bearer"})
     user = db.get(User, int(user_id))
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Tài khoản không tồn tại", headers={"WWW-Authenticate": "Bearer"})
@@ -34,30 +38,42 @@ def get_optional_user(
     return None if token is None else get_current_user(token, db)
 
 
+def active_assignments(user: User):
+    return select(RoleAssignment).where(
+        RoleAssignment.user_id == user.user_id, RoleAssignment.revoked_at.is_(None)
+    )
+
+
+def has_scoped_role(user: User, role_name: str, scope_type: str, scope_id: int) -> bool:
+    db = object_session(user)
+    query = active_assignments(user).join(Role).where(
+        Role.role_name == role_name,
+        RoleAssignment.scope_type == scope_type,
+        RoleAssignment.scope_id == scope_id,
+    )
+    return bool(db.scalar(select(query.exists())))
+
+
 def has_role(user: User, *role_names: str, scope_type: str = "GLOBAL", scope_id: int | None = None) -> bool:
     """Global roles apply everywhere; scoped assignments match only their resource."""
     if user.role and user.role.role_name in role_names:
         return True
-    return any(
-        assignment.role.role_name in role_names
-        and (
-            (assignment.scope_type == "GLOBAL" and assignment.scope_id is None)
-            or (scope_type != "GLOBAL" and scope_id is not None
-                and assignment.scope_type == scope_type and assignment.scope_id == scope_id)
-        )
-        for assignment in user.assignments
-    )
+    scope = and_(RoleAssignment.scope_type == "GLOBAL", RoleAssignment.scope_id.is_(None))
+    if scope_type != "GLOBAL" and scope_id is not None:
+        scope = or_(scope, and_(RoleAssignment.scope_type == scope_type, RoleAssignment.scope_id == scope_id))
+    query = active_assignments(user).join(Role).where(Role.role_name.in_(role_names), scope)
+    return bool(object_session(user).scalar(select(query.exists())))
 
 
 def has_permission(user: User, permission_name: str) -> bool:
-    """W48-04: role-wide right read from ``role_permissions``.
-
-    Granted by the account role or by an active GLOBAL assignment, like global roles in ``has_role``;
-    scoped assignments never grant a global permission.
-    """
-    roles = [user.role] if user.role else []
-    roles += [a.role for a in user.assignments if a.scope_type == "GLOBAL" and a.scope_id is None]
-    return any(p.permission_name == permission_name for role in roles for p in role.permissions)
+    """Check the primary role and active global assignments."""
+    if user.role and any(p.permission_name == permission_name for p in user.role.permissions):
+        return True
+    query = active_assignments(user).join(Role).join(Role.permissions).where(
+        RoleAssignment.scope_type == "GLOBAL", RoleAssignment.scope_id.is_(None),
+        Permission.permission_name == permission_name,
+    )
+    return bool(object_session(user).scalar(select(query.exists())))
 
 
 def require_permission(permission_name: str):
@@ -80,7 +96,6 @@ def require_role(*role_names: str):
 
 def managed_teams_query(user: User):
     """One policy for team writes, capability reads and the managed-team picker."""
-    from sqlalchemy import false, or_, select
     from modules.teams.models import Team, TeamMembership
 
     if has_role(user, "ADMIN"):
@@ -92,18 +107,12 @@ def managed_teams_query(user: User):
         TeamMembership.status == "ACTIVE",
         TeamMembership.left_date.is_(None),
     ).exists()
-    team_ids, organization_ids = set(), set()
-    for assignment in user.assignments:
-        if assignment.role.role_name != 'TEAM_MANAGER' or assignment.scope_id is None:
-            continue
-        if assignment.scope_type == 'TEAM':
-            team_ids.add(assignment.scope_id)
-        elif assignment.scope_type == 'ORGANIZATION':
-            organization_ids.add(assignment.scope_id)
+    assigned = active_assignments(user).join(Role).where(Role.role_name == 'TEAM_MANAGER')
     return select(Team).where(or_(
         membership,
-        Team.team_id.in_(team_ids) if team_ids else false(),
-        Team.organization_id.in_(organization_ids) if organization_ids else false(),
+        Team.team_id.in_(assigned.with_only_columns(RoleAssignment.scope_id).where(RoleAssignment.scope_type == 'TEAM')),
+        Team.organization_id.in_(assigned.with_only_columns(RoleAssignment.scope_id).where(
+            RoleAssignment.scope_type == 'ORGANIZATION')),
     ))
 
 
@@ -118,10 +127,11 @@ def can_manage_team(db: Session, team_id: int, user: User) -> bool:
 
 def managed_organization_ids(user: User) -> set[int]:
     """Organizations the user manages through an active TEAM_MANAGER assignment (not ADMIN)."""
-    return {
-        a.scope_id for a in user.assignments
-        if a.role.role_name == 'TEAM_MANAGER' and a.scope_type == 'ORGANIZATION' and a.scope_id is not None
-    }
+    query = active_assignments(user).join(Role).with_only_columns(RoleAssignment.scope_id).where(
+        Role.role_name == 'TEAM_MANAGER', RoleAssignment.scope_type == 'ORGANIZATION',
+        RoleAssignment.scope_id.is_not(None),
+    )
+    return set(object_session(user).scalars(query))
 
 
 def can_manage_organization(organization_id: int, user: User) -> bool:
@@ -139,10 +149,7 @@ def can_manage_tournament(tournament, user: User) -> bool:
         return False
     if tournament.created_by == user.user_id and has_role(user, "ORGANIZER"):
         return True
-    return any(
-        a.role.role_name == "ORGANIZER" and a.scope_type == "TOURNAMENT" and a.scope_id == tournament.tournament_id
-        for a in user.assignments
-    )
+    return has_scoped_role(user, "ORGANIZER", "TOURNAMENT", tournament.tournament_id)
 
 
 def ensure_team_manager(db: Session, team_id: int, user: User) -> None:

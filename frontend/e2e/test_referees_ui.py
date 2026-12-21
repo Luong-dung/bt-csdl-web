@@ -32,10 +32,10 @@ def _create_upcoming_tournament(
     *,
     prefix: str = "ref",
 ) -> dict:
-    organizer_token = page.evaluate("localStorage.getItem('esports_access_token')")
+    organizer_token = page.evaluate("sessionStorage.getItem('esports_access_token')")
     if not organizer_token:
         login(page, "demo_organizer", demo_password)
-        organizer_token = page.evaluate("localStorage.getItem('esports_access_token')")
+        organizer_token = page.evaluate("sessionStorage.getItem('esports_access_token')")
     assert organizer_token
 
     games = _api_request(page, "GET", f"{api_base_url}/catalog/games")

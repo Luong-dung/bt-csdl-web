@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Column, Date, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, Column, Date, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import relationship
 
 from config.database import Base
@@ -20,10 +20,19 @@ class Team(Base):
     game_id = Column(Integer, ForeignKey("games.game_id"), nullable=False)
     name = Column(String(100), nullable=False)
     tag = Column(String(10), nullable=False, unique=True)
+    data_source = Column(String(12), nullable=False, server_default="local")
+    source_url = Column(String(512))
     logo_url = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     organization = relationship("Organization", back_populates="teams")
     memberships = relationship("TeamMembership", back_populates="team")
+    __table_args__ = (
+        UniqueConstraint("source_url", name="uq_teams_source_url"),
+        CheckConstraint("(data_source = 'liquipedia' AND source_url IS NOT NULL) OR "
+                        "(data_source IN ('local', 'synthetic') AND source_url IS NULL)",
+                        name="ck_teams_data_source"),
+        Index("ix_teams_source_name_id", data_source, name, team_id),
+    )
 
 
 class TeamMembership(Base):

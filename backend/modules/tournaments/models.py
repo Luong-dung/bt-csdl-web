@@ -17,6 +17,8 @@ class Tournament(Base):
     start_date = Column(Date, nullable=False)
     end_date = Column(Date, nullable=True)
     status = Column(String(20), nullable=False, default="UPCOMING")
+    data_source = Column(String(12), nullable=False, server_default="local")
+    source_url = Column(String(512))
     description = Column(Text, nullable=True)
     created_by = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
     roster_locked_at = Column(DateTime(timezone=True), nullable=True)
@@ -25,11 +27,16 @@ class Tournament(Base):
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     stages = relationship("Stage", back_populates="tournament", cascade="all, delete-orphan")
     __table_args__ = (
+        UniqueConstraint("source_url", name="uq_tournaments_source_url"),
         CheckConstraint("format IN ('SINGLE_ELIM', 'DOUBLE_ELIM', 'ROUND_ROBIN')"),
         CheckConstraint("status IN ('UPCOMING', 'ONGOING', 'COMPLETED', 'CANCELLED')", name="ck_tournaments_status"),
         CheckConstraint("end_date IS NULL OR end_date >= start_date", name="ck_tournaments_dates"),
         CheckConstraint("roster_locked_at IS NOT NULL OR roster_locked_by IS NULL",
                         name="ck_tournaments_roster_lock"),
+        CheckConstraint("(data_source = 'liquipedia' AND source_url IS NOT NULL) OR "
+                        "(data_source IN ('local', 'synthetic') AND source_url IS NULL)",
+                        name="ck_tournaments_data_source"),
+        Index("ix_tournaments_source_start_id", data_source, start_date.desc(), tournament_id.desc()),
         Index("ix_tournaments_start_id", "start_date", "tournament_id"),
         Index("ix_tournaments_status_start_id", "status", "start_date", "tournament_id"),
         Index("ix_tournaments_game_start_id", "game_id", "start_date", "tournament_id"),

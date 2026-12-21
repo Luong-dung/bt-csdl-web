@@ -576,3 +576,18 @@ def test_tournament_capability_reports_match_management(access, session_factory,
     assert client.get(path, headers=headers('organizer')).json()['can_manage_matches'] is False
     set_tournament(session_factory, match_case['tid'], status='UPCOMING', roster_locked_at=None)
     assert client.get(path, headers=headers('organizer')).json()['can_manage_matches'] is False
+
+
+def test_batch_capabilities_match_single_and_exclude_foreign_matches(access, match_case):
+    client, headers, *_ = access
+    path = f"{base(match_case['tid'])}/capabilities"
+    params = [("match_ids", match_case["match"]), ("match_ids", 2147483647)]
+    assert client.get(path, params=params).status_code == 401
+    for role in ("organizer", "referee", "viewer"):
+        response = client.get(path, params=params, headers=headers(role))
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.json() == [caps(client, match_case, headers(role))]
+    other = client.get(f"{base(match_case['other'])}/capabilities", params=params, headers=headers("admin"))
+    assert other.json() == []
+    assert client.get(path, params={"match_ids": -1}, headers=headers("admin")).status_code == 422

@@ -41,6 +41,11 @@ class RegistrationRead(BaseModel):
     cancelled_at: datetime | None
 
 
+class RegistrationListItem(RegistrationRead):
+    team_name: str | None
+    team_tag: str | None
+
+
 class RegistrationCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -88,7 +93,7 @@ def commit_registration(db: Session, registration: TournamentRegistration, user:
     return registration
 
 
-@router.get("", response_model=list[RegistrationRead])
+@router.get("", response_model=list[RegistrationListItem])
 def list_registrations(
     tournament_id: TournamentId,
     response: Response,
@@ -96,6 +101,7 @@ def list_registrations(
     db: Session = Depends(get_db),
     status: RegistrationStatus | None = None,
     team_id: Annotated[int | None, Query(gt=0, le=INT_MAX)] = None,
+    team_ids: Annotated[list[DbId] | None, Query(min_length=1, max_length=50)] = None,
     offset: Annotated[int, Query(ge=0, le=INT_MAX)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ):
@@ -111,10 +117,26 @@ def list_registrations(
         query = query.where(TournamentRegistration.team_id.in_(managed_ids))
     if team_id is not None:
         query = query.where(TournamentRegistration.team_id == team_id)
+    if team_ids is not None:
+        query = query.where(TournamentRegistration.team_id.in_(team_ids))
     if status is not None:
         query = query.where(TournamentRegistration.status == status)
     query = query.order_by(TournamentRegistration.submitted_at, TournamentRegistration.registration_id)
-    return paginate(db, query, response, offset, limit)
+    page = paginate(db, query, response, offset, limit)
+    if not page:
+        return []
+    teams = {
+        team.team_id: team
+        for team in db.scalars(select(Team).where(Team.team_id.in_({item.team_id for item in page})))
+    }
+    return [
+        RegistrationListItem(
+            **RegistrationRead.model_validate(item).model_dump(),
+            team_name=teams[item.team_id].name if item.team_id in teams else None,
+            team_tag=teams[item.team_id].tag if item.team_id in teams else None,
+        )
+        for item in page
+    ]
 
 
 @router.post("", response_model=RegistrationRead, status_code=201)

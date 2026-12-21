@@ -1,14 +1,15 @@
 from datetime import date
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from config.database import get_db
 from core.audit import record_audit
+from core.pagination import paginate
 from core.validation import DbId, INT_MAX, ResourceId
 from core.rosters import lock_membership_team
 from middleware.auth import (
@@ -71,6 +72,11 @@ class TeamRead(BaseModel):
     game_id: int
 
 
+class TeamDirectoryRead(TeamRead):
+    data_source: str = "local"
+    source_url: str | None = None
+
+
 class TeamProfile(TeamRead):
     """W47-03: detail/update response. Lists keep the minimal public TeamRead shape."""
     organization_id: int | None
@@ -88,6 +94,7 @@ class MemberRead(BaseModel):
 
 
 class TeamDetail(TeamProfile):
+    organization_name: str | None = None
     members: list[MemberRead]
 
 
@@ -103,8 +110,8 @@ def member_read(membership: TeamMembership) -> MemberRead:
     )
 
 
-def get_team_or_404(db: Session, team_id: int) -> Team:
-    team = db.get(Team, team_id)
+def get_team_or_404(db: Session, team_id: int, *, options=()) -> Team:
+    team = db.get(Team, team_id, options=options)
     if team is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy đội tuyển")
     return team
@@ -199,12 +206,21 @@ def ensure_organization_move(user: User, current: int | None, target: int | None
             raise HTTPException(status_code=403, detail="Bạn không có quyền chuyển đội giữa các tổ chức này")
 
 
-@router.get("", response_model=list[TeamRead])
-def list_teams(game_id: Annotated[int | None, Query(gt=0, le=INT_MAX)] = None, db: Session = Depends(get_db)):
-    query = select(Team).order_by(Team.name)
+@router.get("", response_model=list[TeamDirectoryRead], response_model_exclude_defaults=True)
+def list_teams(
+    response: Response,
+    db: Session = Depends(get_db),
+    game_id: Annotated[int | None, Query(gt=0, le=INT_MAX)] = None,
+    q: Annotated[str, Query(max_length=100)] = "",
+    offset: Annotated[int, Query(ge=0, le=INT_MAX)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+):
+    query = select(Team).order_by(Team.data_source, Team.name, Team.team_id)
     if game_id is not None:
         query = query.where(Team.game_id == game_id)
-    return db.scalars(query).all()
+    if term := q.strip():
+        query = query.where(or_(Team.name.icontains(term, autoescape=True), Team.tag.icontains(term, autoescape=True)))
+    return paginate(db, query, response, offset, limit)
 
 
 @router.post("", response_model=TeamRead, status_code=status.HTTP_201_CREATED)
@@ -232,22 +248,29 @@ def managed_teams(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     game_id: Annotated[int | None, Query(gt=0, le=INT_MAX)] = None,
+    q: Annotated[str, Query(max_length=100)] = "",
     offset: Annotated[int, Query(ge=0, le=INT_MAX)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ):
     query = managed_teams_query(user).order_by(Team.name, Team.team_id)
     if game_id is not None:
         query = query.where(Team.game_id == game_id)
+    if term := q.strip():
+        query = query.where(or_(Team.name.icontains(term, autoescape=True), Team.tag.icontains(term, autoescape=True)))
     return db.scalars(query.offset(offset).limit(limit)).all()
 
 
 @router.get("/{team_id}", response_model=TeamDetail)
 def get_team(team_id: ResourceId, db: Session = Depends(get_db)):
-    team = get_team_or_404(db, team_id)
+    team = get_team_or_404(db, team_id, options=(
+        selectinload(Team.memberships).joinedload(TeamMembership.user),
+        joinedload(Team.organization),
+    ))
     members = sorted(team.memberships, key=lambda m: (m.status != ACTIVE, m.joined_date, m.membership_id))
     return TeamDetail(
         team_id=team.team_id, name=team.name, tag=team.tag, game_id=team.game_id,
         organization_id=team.organization_id, logo_url=team.logo_url,
+        organization_name=team.organization.name if team.organization is not None else None,
         members=[member_read(member) for member in members],
     )
 
@@ -297,7 +320,7 @@ def update_team(team_id: ResourceId, data: TeamUpdate, user: User = Depends(get_
 @router.get("/{team_id}/members", response_model=list[MemberRead])
 def list_members(team_id: ResourceId, include_history: bool = False, db: Session = Depends(get_db)):
     get_team_or_404(db, team_id)
-    query = select(TeamMembership).where(TeamMembership.team_id == team_id)
+    query = select(TeamMembership).options(joinedload(TeamMembership.user)).where(TeamMembership.team_id == team_id)
     if not include_history:
         query = query.where(TeamMembership.status == ACTIVE)
     query = query.order_by(TeamMembership.joined_date, TeamMembership.membership_id)

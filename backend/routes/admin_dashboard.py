@@ -141,9 +141,9 @@ def get_admin_dashboard(
     response.headers["Cache-Control"] = "private, no-store"
 
     role_rows = db.execute(
-        select(Role.role_name, func.count(User.user_id))
-        .select_from(Role)
-        .outerjoin(User, User.role_id == Role.role_id)
+        select(Role.role_name, func.count())
+        .select_from(User)
+        .join(Role, User.role_id == Role.role_id)
         .group_by(Role.role_name)
     ).all()
     raw_role_counts = {name: int(cnt) for name, cnt in role_rows}
@@ -151,7 +151,7 @@ def get_admin_dashboard(
     for role_name, cnt in sorted(raw_role_counts.items()):
         if role_name not in by_role:
             by_role[role_name] = cnt
-    users_total = int(db.scalar(select(func.count(User.user_id))) or 0)
+    users_total = sum(by_role.values())
 
     teams_total = int(db.scalar(select(func.count(Team.team_id))) or 0)
     organizations_total = int(
@@ -193,39 +193,18 @@ def get_admin_dashboard(
         Tournament.status.in_(ACTIVE_TOURNAMENT_STATUSES),
         Match.status.in_(AWAITING_MATCH_STATUSES),
     )
-    ongoing_count = int(
-        db.scalar(
-            select(func.count(Match.match_id))
-            .join(Tournament, Tournament.tournament_id == Match.tournament_id)
-            .where(*active_match_filter, Match.status == "ONGOING")
+    ready = Match.team1_id.is_not(None) & Match.team2_id.is_not(None)
+    pending = Match.status == "PENDING"
+    ongoing_count, pending_ready_count, pending_tbd_count = db.execute(
+        select(
+            func.count().filter(Match.status == "ONGOING"),
+            func.count().filter(pending, ready),
+            func.count().filter(pending, ~ready),
         )
-        or 0
-    )
-    pending_ready_count = int(
-        db.scalar(
-            select(func.count(Match.match_id))
-            .join(Tournament, Tournament.tournament_id == Match.tournament_id)
-            .where(
-                *active_match_filter,
-                Match.status == "PENDING",
-                Match.team1_id.is_not(None),
-                Match.team2_id.is_not(None),
-            )
-        )
-        or 0
-    )
-    pending_tbd_count = int(
-        db.scalar(
-            select(func.count(Match.match_id))
-            .join(Tournament, Tournament.tournament_id == Match.tournament_id)
-            .where(
-                *active_match_filter,
-                Match.status == "PENDING",
-                or_(Match.team1_id.is_(None), Match.team2_id.is_(None)),
-            )
-        )
-        or 0
-    )
+        .select_from(Match)
+        .join(Tournament, Tournament.tournament_id == Match.tournament_id)
+        .where(*active_match_filter)
+    ).one()
 
     team1_alias = aliased(Team)
     team2_alias = aliased(Team)
@@ -317,7 +296,7 @@ def search_admin_users(
     response.headers["Cache-Control"] = "private, no-store"
     pattern = f"%{_escape_like(term)}%"
     rows = db.execute(
-        select(User, Role.role_name)
+        select(User.user_id, User.username, User.real_name, Role.role_name)
         .join(Role, Role.role_id == User.role_id)
         .where(
             or_(
@@ -330,10 +309,10 @@ def search_admin_users(
     ).all()
     return [
         AdminUserCandidateRead(
-            user_id=u.user_id,
-            username=u.username,
-            real_name=u.real_name,
+            user_id=user_id,
+            username=username,
+            real_name=real_name,
             role=role_name,
         )
-        for u, role_name in rows
+        for user_id, username, real_name, role_name in rows
     ]

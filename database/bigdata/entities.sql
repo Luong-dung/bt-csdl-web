@@ -24,14 +24,14 @@ SELECT i, 'SIM ' ||
          [1+mod(i/12,11)] || ' ' || i
 FROM generate_series(1, %(organizations)s) AS s(i);
 
-INSERT INTO teams (team_id, organization_id, game_id, name, tag, created_at)
+INSERT INTO teams (team_id, organization_id, game_id, name, tag, created_at, data_source)
 SELECT i, 1+mod(i-1,%(organizations)s), g.game_id,
        'SIM ' ||
        (ARRAY['Azure','Copper','Crimson','Glass','Indigo','Iron','Lunar','Moss','Neon','Quartz','Silver','Umber'])
          [1+mod(i+%(seed)s::bigint,12)::int] || ' ' ||
        (ARRAY['Badgers','Comets','Drakes','Egrets','Foxes','Herons','Kites','Mantas','Owls','Ravens','Sparks','Wolves'])
          [1+mod(i/12,12)] || ' ' || i,
-       'SIM' || lpad(i::text,6,'0'), %(as_of)s::date - 3400
+       'SIM' || lpad(i::text,6,'0'), %(as_of)s::date - 3400, 'synthetic'
 FROM generate_series(1, %(teams)s) AS s(i)
 JOIN sim_games g ON g.game_no=(i-1)/%(teams_per_game)s;
 
