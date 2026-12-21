@@ -121,3 +121,14 @@ def test_security_headers_on_health_docs_and_errors(client):
         assert response.headers["x-frame-options"] == "DENY"
         assert response.headers["content-security-policy"] == "frame-ancestors 'none'"
         assert response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+
+
+def test_production_disables_openapi_docs(monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "PRODUCTION", True)
+    monkeypatch.setattr(settings, "JWT_SECRET", "a" * 32)
+    monkeypatch.setattr(settings, "CORS_ORIGINS", ["https://client.example"])
+
+    with TestClient(create_app()) as prod_client:
+        for path in ("/docs", "/redoc", "/openapi.json"):
+            assert prod_client.get(path).status_code == 404

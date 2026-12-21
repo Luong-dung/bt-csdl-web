@@ -33,6 +33,9 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.PROJECT_NAME,
         version=settings.VERSION,
+        docs_url=None if settings.PRODUCTION else "/docs",
+        redoc_url=None if settings.PRODUCTION else "/redoc",
+        openapi_url=None if settings.PRODUCTION else "/openapi.json",
     )
     app.state.login_limiter = RateLimiter()
     app.state.registration_limiter = RateLimiter()
