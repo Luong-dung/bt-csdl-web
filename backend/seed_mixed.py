@@ -4,7 +4,7 @@ import argparse
 import json
 import re
 import secrets
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -35,6 +35,8 @@ LICENSE = "https://creativecommons.org/licenses/by-sa/3.0/"
 GAMES = {"valorant": "valorant", "leagueoflegends": "league-of-legends",
          "arenaofvalor": "arena-of-valor", "freefire": "free-fire"}
 DEFAULT_PAGE = "VALORANT_PNGA_Holi_Edition"
+BRACKET_TYPES = {"Bracket/4": (4, 2), "Bracket/8": (8, 3), "Bracket/16": (16, 4)}
+REQUEST_DELAY_SECONDS = 3
 
 
 def require(condition, message):
@@ -48,6 +50,13 @@ def source_url(wiki, page):
     url = f"https://liquipedia.net/{wiki}/{quote(page.replace(' ', '_'), safe='/')}"
     require(len(url) <= 512, "Liquipedia source URL is too long")
     return url
+
+
+def liquipedia_get(client, endpoint, params):
+    """Call Liquipedia API v3 and return the parsed result list."""
+    response = client.get(f"{API}/{endpoint}", params=params)
+    require(response.is_success, f"Liquipedia {endpoint} returned HTTP {response.status_code}")
+    return response.json()["result"]
 
 
 def read_snapshot(args, key):
@@ -65,23 +74,91 @@ def read_snapshot(args, key):
             ("tournament", "tournament"), ("matches", "match"), ("placements", "placement"),
         )):
             if index:
-                sleep(3)
+                sleep(REQUEST_DELAY_SECONDS)
             query = params.copy()
             if field == "placements":
                 query["conditions"] += " AND [[placement::>0]]"
-            response = client.get(f"{API}/{endpoint}", params=query)
-            require(response.is_success, f"Liquipedia {endpoint} returned HTTP {response.status_code}")
-            snapshot[field] = response.json()["result"]
+            snapshot[field] = liquipedia_get(client, endpoint, query)
             progress(f"Downloaded {endpoint}: {len(snapshot[field])} records")
     prepare(snapshot, args.wiki, args.page)
-    with NamedTemporaryFile(dir=args.cache.parent, encoding="utf-8", mode="w", delete=False) as file:
+    save_json_atomic(args.cache, snapshot)
+    return snapshot
+
+
+def save_json_atomic(path, payload):
+    """Atomically write JSON payload to disk so interrupted crawls can resume."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, encoding="utf-8", mode="w", delete=False) as file:
         temp_path = Path(file.name)
-        json.dump(snapshot, file, ensure_ascii=False)
+        json.dump(payload, file, ensure_ascii=False)
     try:
-        temp_path.replace(args.cache)
+        temp_path.replace(path)
     finally:
         temp_path.unlink(missing_ok=True)
-    return snapshot
+
+
+def read_multi_snapshots(args, key):
+    """Fetch or resume cached Liquipedia tournaments across wikis for the requested year window."""
+    since = (args.as_of - timedelta(days=365 * args.years)).isoformat()
+    until = min(args.as_of, date.today()).isoformat()
+    if args.cache.exists():
+        progress(f"Reading cached multi-year Liquipedia snapshot from {args.cache}")
+        cache = json.loads(args.cache.read_text(encoding="utf-8"))
+    else:
+        require(not args.cache_only, "Liquipedia cache does not exist")
+        cache = {"since": since, "until": until, "events": {}, "skipped": {}}
+    if args.cache_only:
+        return cache
+
+    require(key, "Set LIQUIPEDIA_API_KEY in the environment or --env-file")
+    headers = {"Authorization": f"Apikey {key}", "User-Agent": "PTD-Arena/1.0 (local catalog import)"}
+    with httpx.Client(timeout=25, headers=headers) as client:
+        for wiki in args.wikis:
+            tournaments = []
+            offset = 0
+            while True:
+                params = {
+                    "wiki": wiki,
+                    "conditions": f"[[startdate::>{since}]] AND [[enddate::<={until}]]",
+                    "limit": 100,
+                    "offset": offset,
+                }
+                batch = liquipedia_get(client, "tournament", params)
+                tournaments.extend(batch)
+                progress(f"[{wiki}] Listed {len(tournaments)} tournaments (batch={len(batch)})")
+                if len(batch) < 100 or (args.max_events and len(tournaments) >= args.max_events):
+                    break
+                offset += 100
+                sleep(REQUEST_DELAY_SECONDS)
+
+            if args.max_events:
+                tournaments = tournaments[:args.max_events]
+
+            for event in tournaments:
+                page = event.get("pagename")
+                if not page:
+                    continue
+                cache_key = f"{wiki}:{page}"
+                if cache_key in cache["events"] or cache_key in cache["skipped"]:
+                    continue
+                sleep(REQUEST_DELAY_SECONDS)
+                try:
+                    matches = liquipedia_get(client, "match", {
+                        "wiki": wiki, "conditions": f"[[pagename::{page}]]", "limit": 100,
+                    })
+                    sleep(REQUEST_DELAY_SECONDS)
+                    placements = liquipedia_get(client, "placement", {
+                        "wiki": wiki, "conditions": f"[[pagename::{page}]] AND [[placement::>0]]", "limit": 100,
+                    })
+                    snapshot = {"wiki": wiki, "page": page, "tournament": [event],
+                                "matches": matches, "placements": placements}
+                    prepare(snapshot, wiki, page)
+                    cache["events"][cache_key] = snapshot
+                    progress(f"[{wiki}] Accepted {page} ({len(matches)} matches)")
+                except (ValueError, KeyError, TypeError, IndexError, httpx.RequestError) as error:
+                    cache["skipped"][cache_key] = str(error)
+                save_json_atomic(args.cache, cache)
+    return cache
 
 
 def prepare(snapshot, wiki, page):
@@ -90,7 +167,13 @@ def prepare(snapshot, wiki, page):
     matches, placements = snapshot["matches"], snapshot["placements"]
     require(all(row["wiki"] == wiki and row["pagename"] == page
                 for row in [event, *matches, *placements]), "Source rows belong to different events")
-    require(len(matches) == 3 and len(placements) == 4, "Only completed four-team single elimination is supported")
+    bracket_types = {row["match2bracketdata"].get("bracketType") for row in matches}
+    require(len(bracket_types) == 1, "Mixed bracket types are not supported")
+    bracket_type = next(iter(bracket_types))
+    require(bracket_type in BRACKET_TYPES, f"Unsupported bracket type: {bracket_type}")
+    team_count, round_count = BRACKET_TYPES[bracket_type]
+    require(len(matches) == team_count - 1 and len(placements) == team_count,
+            "Incomplete single-elimination bracket or placements")
     start, end = date.fromisoformat(event["startdate"]), date.fromisoformat(event["enddate"])
     require(start <= end <= date.today() and 0 < len(event["name"]) <= 150, "Invalid tournament details")
     series = {}
@@ -99,8 +182,7 @@ def prepare(snapshot, wiki, page):
         bracket = row["match2bracketdata"]
         coords = bracket["coordinates"]
         slot = (coords["roundIndex"] + 1, coords["matchIndexInRound"] + 1)
-        require(bracket["bracketType"] == "Bracket/4" and slot not in series
-                and row["dateexact"] == 1 and len(row["match2opponents"]) == 2,
+        require(slot not in series and row["dateexact"] == 1 and len(row["match2opponents"]) == 2,
                 "Unexpected bracket layout or incomplete match")
         a, b = row["match2opponents"]
         names = (a["name"], b["name"])
@@ -123,24 +205,41 @@ def prepare(snapshot, wiki, page):
         if timestamp.tzinfo is None:
             timestamp = timestamp.replace(tzinfo=timezone.utc)
         series[slot] = (row, names, winner, result, timestamp)
-    require(set(series) == {(1, 1), (1, 2), (2, 1)} and len(teams) == len(set(teams.values())) == 4,
-            "Unexpected four-team bracket")
-    final, finalists, _, _, _ = series[(2, 1)]
+
+    expected_slots = {(r, p) for r in range(1, round_count + 1)
+                      for p in range(1, 2 ** (round_count - r) + 1)}
+    require(set(series) == expected_slots and len(teams) == len(set(teams.values())) == team_count,
+            "Unexpected single-elimination bracket")
+
+    # Verify feeder links from final down to round 1 and collect seeded team order
+    for r in range(round_count, 1, -1):
+        for p in range(1, 2 ** (round_count - r) + 1):
+            parent_row, parent_names, _, _, _ = series[(r, p)]
+            lower_ids = parent_row["match2bracketdata"].get("lowerMatchIds", [])
+            require(len(lower_ids) == 2, "Missing lowerMatchIds")
+            for idx, child_pos in enumerate((2 * p - 1, 2 * p)):
+                child_row, child_names, child_winner, _, _ = series[(r - 1, child_pos)]
+                require(child_row["objectname"].endswith(lower_ids[idx])
+                        and child_names[child_winner] == parent_names[idx],
+                        "Feeder match winner does not feed expected slot")
+
     ordered_names = []
-    for position in (1, 2):
-        row, names, winner, _, _ = series[(1, position)]
-        require(row["objectname"].endswith(final["match2bracketdata"]["lowerMatchIds"][position - 1])
-                and names[winner] == finalists[position - 1], "Semi-final winner does not feed the expected slot")
-        ordered_names.extend(names)
-    require(len(set(ordered_names)) == 4, "A team appears in both semi-finals")
+    for p in range(1, 2 ** (round_count - 1) + 1):
+        ordered_names.extend(series[(1, p)][1])
+    require(len(set(ordered_names)) == team_count, "A team appears multiple times in round 1")
+
+    expected_ranks = [1, 2]
+    for r in range(round_count - 1, 0, -1):
+        expected_ranks.extend([(1 << (round_count - r)) + 1] * (2 ** (round_count - r)))
     ranks = {r["opponentname"]: int(str(r["placement"]).split("-")[0]) for r in placements}
-    require(ranks.keys() == teams.keys() and sorted(ranks.values()) == [1, 2, 3, 3],
+    require(ranks.keys() == teams.keys() and sorted(ranks.values()) == sorted(expected_ranks),
             "Placements do not match the imported teams")
-    return event["name"], start, end, teams, ordered_names, series, ranks
+    return event["name"], start, end, teams, ordered_names, series, ranks, round_count
 
 
 def import_event(db, wiki, page, source):
-    name, start, end, teams, seed_order, series, ranks = source
+    name, start, end, teams, seed_order, series, ranks, round_count = source
+    team_count = len(seed_order)
     url = source_url(wiki, page)
     existing = db.scalar(select(Tournament.tournament_id).where(Tournament.source_url == url))
     if existing is not None:
@@ -181,32 +280,35 @@ def import_event(db, wiki, page, source):
         db.add(TournamentRegistration(tournament_id=event.tournament_id, team_id=team.team_id,
                                       status="APPROVED", reviewed_at=now, reviewed_by=importer.user_id))
     bracket = TournamentBracket(
-        tournament_id=event.tournament_id, stage_id=stage.stage_id, team_count=4, round_count=2,
+        tournament_id=event.tournament_id, stage_id=stage.stage_id, team_count=team_count, round_count=round_count,
         team_order=[team_rows[name].team_id for name in seed_order], created_by=importer.user_id,
     )
     db.add(bracket)
     db.flush()
-    final = None
-    for round_no, position in ((2, 1), (1, 1), (1, 2)):
-        _, names, winner, result, scheduled_at = series[(round_no, position)]
-        ids = [team_rows[name].team_id for name in names]
-        match = Match(
-            tournament_id=event.tournament_id, stage_id=stage.stage_id, round_no=round_no,
-            team1_id=ids[0], team2_id=ids[1], winner_id=ids[winner], status="COMPLETED",
-            score_team1=result.score_team1, score_team2=result.score_team2, scheduled_at=scheduled_at,
-            next_match_id=final.match_id if final else None,
-        )
-        db.add(match)
-        db.flush()
-        add_games(db, match, result.games)
-        db.add(BracketMatch(
-            match_id=match.match_id, bracket_id=bracket.bracket_id, tournament_id=event.tournament_id,
-            stage_id=stage.stage_id, round_count=2, round_index=round_no, position=position,
-            next_round=2 if final else None, next_position=1 if final else None,
-            next_slot=position if final else None,
-        ))
-        if round_no == 2:
-            final = match
+    created_matches = {}
+    for round_no in range(round_count, 0, -1):
+        for position in range(1, 2 ** (round_count - round_no) + 1):
+            _, names, winner, result, scheduled_at = series[(round_no, position)]
+            ids = [team_rows[name].team_id for name in names]
+            next_pos = (position + 1) // 2 if round_no < round_count else None
+            next_slot = (2 if position % 2 == 0 else 1) if round_no < round_count else None
+            parent_match = created_matches.get((round_no + 1, next_pos)) if next_pos else None
+            match = Match(
+                tournament_id=event.tournament_id, stage_id=stage.stage_id, round_no=round_no,
+                team1_id=ids[0], team2_id=ids[1], winner_id=ids[winner], status="COMPLETED",
+                score_team1=result.score_team1, score_team2=result.score_team2, scheduled_at=scheduled_at,
+                next_match_id=parent_match.match_id if parent_match else None,
+            )
+            db.add(match)
+            db.flush()
+            add_games(db, match, result.games)
+            db.add(BracketMatch(
+                match_id=match.match_id, bracket_id=bracket.bracket_id, tournament_id=event.tournament_id,
+                stage_id=stage.stage_id, round_count=round_count, round_index=round_no, position=position,
+                next_round=(round_no + 1) if parent_match else None, next_position=next_pos,
+                next_slot=next_slot,
+            ))
+            created_matches[(round_no, position)] = match
     db.flush()
     finalize_standings(db, event, importer)
     db.flush()
@@ -222,6 +324,12 @@ def import_event(db, wiki, page, source):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wiki", choices=GAMES, default="valorant")
+    parser.add_argument("--wikis", nargs="+", choices=GAMES, default=list(GAMES),
+                        help="Wikis to import in --years mode (default: all 4 games)")
+    parser.add_argument("--years", type=int, default=0,
+                        help="Fetch N years of Liquipedia tournaments across --wikis (0 = single --page mode)")
+    parser.add_argument("--max-events", type=int, default=0,
+                        help="Optional cap on tournaments listed per wiki in --years mode (0 = unlimited)")
     parser.add_argument("--page", default=DEFAULT_PAGE)
     parser.add_argument("--cache", type=Path, required=True, help="Read or create this snapshot file")
     parser.add_argument("--cache-only", action="store_true")
@@ -243,8 +351,15 @@ def main():
     if url.host not in {"localhost", "127.0.0.1", "::1"}:
         parser.error("mixed seeding requires a local PostgreSQL instance")
     try:
-        snapshot = read_snapshot(args, settings.LIQUIPEDIA_API_KEY)
-        source = prepare(snapshot, args.wiki, args.page)
+        if args.years > 0:
+            cache = read_multi_snapshots(args, settings.LIQUIPEDIA_API_KEY)
+            prepared_events = [
+                (snap["wiki"], snap["page"], prepare(snap, snap["wiki"], snap["page"]))
+                for snap in cache["events"].values()
+            ]
+        else:
+            snapshot = read_snapshot(args, settings.LIQUIPEDIA_API_KEY)
+            prepared_events = [(args.wiki, args.page, prepare(snapshot, args.wiki, args.page))]
     except ValueError as error:
         parser.error(f"Liquipedia snapshot rejected: {error}")
     except (KeyError, TypeError, IndexError, httpx.RequestError) as error:
@@ -252,13 +367,21 @@ def main():
     name = f"esports_mixed_{args.suffix}"
     metrics = generate(url, args, name)
     engine = create_engine(url.set(database=name))
+    imported_ids = []
+    imported_teams = set()
+    imported_matches = 0
     try:
         with Session(engine) as db, db.begin():
-            event_id = import_event(db, args.wiki, args.page, source)
+            for ev_wiki, ev_page, source in prepared_events:
+                imported_ids.append(import_event(db, ev_wiki, ev_page, source))
+                imported_teams.update(source[3].values())
+                imported_matches += len(source[5])
     finally:
         engine.dispose()
-    progress(json.dumps({"database": name, "tournament_id": event_id, "liquipedia_tournaments": 1,
-                         "liquipedia_teams": len(source[3]), "liquipedia_matches": len(source[5]),
+    progress(json.dumps({"database": name, "tournament_ids": imported_ids[:10],
+                         "liquipedia_tournaments": len(imported_ids),
+                         "liquipedia_teams": len(imported_teams),
+                         "liquipedia_matches": imported_matches,
                          "synthetic_tournaments": metrics["tables"]["tournaments"]["rows"],
                          "synthetic_teams": metrics["tables"]["teams"]["rows"],
                          "load_seconds": metrics["elapsed_seconds"]}))
